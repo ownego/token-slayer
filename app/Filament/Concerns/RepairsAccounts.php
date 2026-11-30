@@ -31,9 +31,9 @@ use Filament\Support\Icons\Heroicon;
 trait RepairsAccounts
 {
     /**
-     * The per-row "Reconnect" action for a Claude account: starts a fresh
-     * PKCE attempt, shows the authorize URL, and resolves the pasted code
-     * against the account the row names.
+     * The per-row "Reconnect" action for a Claude account: takes a reserve
+     * token or a code pasted from a fresh PKCE attempt, and applies it to the
+     * account the row names.
      *
      * The modal itself lives in {@see ClaudeReconnectModal}, shared with the
      * Accounts table's own record action so the two cannot drift; this method
@@ -47,10 +47,15 @@ trait RepairsAccounts
             ->label('Reconnect')
             ->icon(Heroicon::OutlinedLink)
             ->modalHeading('Re-connect Claude account')
-            ->modalDescription('Open the authorize URL, approve access, then paste the code back here. You must authorize the same account this row represents.')
+            ->modalDescription('Use a reserve token, or open the authorize URL, approve access, then paste the code back here. You must authorize the same account this row represents.')
             ->modalSubmitActionLabel('Complete connect')
-            ->fillForm(fn (): array => ClaudeReconnectModal::start())
-            ->schema(ClaudeReconnectModal::schema())
+            ->fillForm(fn (array $arguments): array => ClaudeReconnectModal::reconnectState(
+                Account::findOrFail($arguments['account']),
+            ))
+            // Filament builds the schema with no arguments when it only checks that the action exists.
+            ->schema(fn (array $arguments): array => isset($arguments['account'])
+                ? ClaudeReconnectModal::reconnectSchema(Account::findOrFail($arguments['account']))
+                : [])
             ->action(fn (array $arguments, array $data) => ClaudeReconnectModal::complete(
                 Account::findOrFail($arguments['account']),
                 $data,

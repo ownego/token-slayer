@@ -20,10 +20,10 @@ use Throwable;
 
 /**
  * The "where does the token come from" part of every modal that hands a
- * Claude grant to a device: paste a freshly authorized code, or pick one
- * from the account's reserve pool. A segmented switch rather than Filament
- * `Tabs`, because the submitted data has to say which source the admin
- * chose and `Tabs` never sends its active tab.
+ * Claude token to a device or re-connects an account with one: paste a
+ * freshly authorized code, or pick one from the account's reserve pool. A
+ * segmented switch rather than Filament `Tabs`, because the submitted data
+ * has to say which source the admin chose and `Tabs` never sends its active tab.
  */
 final class TokenSourceFields
 {

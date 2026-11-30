@@ -3,6 +3,7 @@
 namespace App\Filament\Actions;
 
 use App\Exceptions\AccountConnectException;
+use App\Exceptions\ReserveTokenUnavailableException;
 use App\Filament\Concerns\RepairsAccounts;
 use App\Filament\Resources\Accounts\AccountResource;
 use App\Models\Account;
@@ -26,8 +27,37 @@ use Filament\Schemas\Components\Component;
 final class ClaudeReconnectModal
 {
     /**
-     * The form the modal shows: the authorize URL to open, the opaque state
-     * carried back to {@see complete()}, and the code the admin pastes.
+     * The re-connect modal's form: {@see TokenSourceFields} (paste a code or
+     * pick a reserve token) for an admin who may update accounts, the
+     * paste-code form alone otherwise.
+     *
+     * @param  Account  $account  the account being re-connected
+     * @return array<int, Component>
+     */
+    public static function reconnectSchema(Account $account): array
+    {
+        return self::canUseReserve() ? TokenSourceFields::schema($account) : self::schema();
+    }
+
+    /**
+     * The state {@see reconnectSchema()} fills with, from a fresh PKCE
+     * attempt.
+     *
+     * @param  Account  $account  the account being re-connected
+     * @return array<string, mixed>
+     */
+    public static function reconnectState(Account $account): array
+    {
+        $started = self::start();
+
+        return self::canUseReserve()
+            ? TokenSourceFields::fill($account, $started['authorize_url'], $started['state'])
+            : $started;
+    }
+
+    /**
+     * The paste-code form: the authorize URL to open, the opaque state
+     * carried back with it, and the code the admin pastes.
      *
      * @return array<int, Component>
      */
@@ -64,7 +94,8 @@ final class ClaudeReconnectModal
     }
 
     /**
-     * Resolve the pasted code against `$account` and notify the admin.
+     * Re-connect `$account` from the chosen source (a reserve token or the
+     * pasted code) and notify the admin.
      *
      * Passing the account in — rather than letting the service match on the
      * authorized identity — is what makes both surfaces honest: the admin
@@ -80,7 +111,15 @@ final class ClaudeReconnectModal
     public static function complete(Account $account, array $data, string $restartLabel): void
     {
         try {
-            app(AccountConnectService::class)->resolve($data['state'] ?? '', $data['code'], $account);
+            if (TokenSourceFields::usesReserve($data)) {
+                app(AccountConnectService::class)->connectFromReserve($account, (int) $data['reserve_token_id']);
+            } else {
+                app(AccountConnectService::class)->resolve($data['state'] ?? '', $data['code'], $account);
+            }
+        } catch (ReserveTokenUnavailableException $exception) {
+            TokenSourceFields::notifyFailure($exception, 'Connect failed');
+
+            return;
         } catch (AccountConnectException $exception) {
             Notification::make()
                 ->danger()
@@ -100,5 +139,17 @@ final class ClaudeReconnectModal
             ->success()
             ->title('Account re-connected')
             ->send();
+    }
+
+    /**
+     * Whether the signed-in user may spend the reserve pool: the same
+     * `Update:Account` permission that guards the account's own pages, because
+     * the Expiring page itself only needs `view_usage_analytics`.
+     *
+     * @return bool
+     */
+    private static function canUseReserve(): bool
+    {
+        return auth()->user()?->can('Update:Account') ?? false;
     }
 }
