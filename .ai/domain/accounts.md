@@ -51,7 +51,7 @@ Server side, `AccountResolver::resolve($orgId, $email, $provider)`:
 
 ## Connecting an account (server-side OAuth grant)
 
-- **Claude:** admin-driven PKCE code-paste flow (`AccountConnectService::start()` → admin pastes the code → `resolve()`). It either updates an existing account's token or produces a `ConnectDraft` that the admin confirms before the row is created. `ClaudeReconnectModal` handles re-auth. There is **no revocation endpoint** at Anthropic: disconnect wipes stored tokens only (see `tests/fixtures/anthropic/README.md`).
+- **Claude:** admin-driven PKCE code-paste flow (`AccountConnectService::start()` → admin pastes the code → `resolve()`). It either updates an existing account's token or produces a `ConnectDraft` that the admin confirms before the row is created. `ClaudeReconnectModal` handles re-auth (Accounts table and Expiring page). It also offers the account's reserve pool to a user with `Update:Account`: `AccountConnectService::connectFromReserve()` locks the reserve row, writes it as the account's own grant and marks it used with no `used_grant_id`. There is **no revocation endpoint** at Anthropic: disconnect wipes stored tokens only (see `tests/fixtures/anthropic/README.md`).
 - **Codex:** device-code flow (`CodexConnectService`; the admin enters the `user_code` at auth.openai.com while the Filament modal polls), or the CLI `token-slayer admin codex-connect` → `POST /api/admin/codex/connect` (`hook.token:admin` = hook token plus a live role check).
 
 ## Provisioning (admin sets up an account for a user's device)

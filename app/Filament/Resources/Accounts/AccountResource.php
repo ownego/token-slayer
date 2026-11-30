@@ -255,9 +255,9 @@ class AccountResource extends Resource
 
     /**
      * Build the per-row "Connect" record action, used to re-auth a specific
-     * account. Only shown when the account is not already Active. Mounting
-     * starts a fresh {@see AccountConnectService} attempt and shows the
-     * authorize URL; submitting resolves the pasted code against THIS record
+     * account. Only shown when the account is not already Active. The modal
+     * offers this record's reserve tokens next to a fresh authorize URL;
+     * a pasted code is resolved against THIS record
      * ({@see AccountConnectService::resolve()} with the record as the expected
      * account), so authorizing a different Claude account is rejected and
      * writes nothing.
@@ -271,10 +271,10 @@ class AccountResource extends Resource
             ->icon(Heroicon::OutlinedLink)
             ->visible(fn (Account $record): bool => $record->provider === Provider::Claude && $record->status !== AccountStatus::Active)
             ->modalHeading('Re-connect Claude account')
-            ->modalDescription('Open the authorize URL, approve access, then paste the code back here. You must authorize the same account this row represents.')
+            ->modalDescription('Use a reserve token, or open the authorize URL, approve access, then paste the code back here. You must authorize the same account this row represents.')
             ->modalSubmitActionLabel('Complete connect')
-            ->fillForm(fn (): array => ClaudeReconnectModal::start())
-            ->schema(ClaudeReconnectModal::schema())
+            ->fillForm(fn (Account $record): array => ClaudeReconnectModal::reconnectState($record))
+            ->schema(fn (Account $record): array => ClaudeReconnectModal::reconnectSchema($record))
             ->action(fn (array $data, Account $record) => ClaudeReconnectModal::complete($record, $data, 'Connect'));
     }
 

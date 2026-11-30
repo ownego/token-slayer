@@ -5,13 +5,17 @@ namespace App\Services;
 use App\Enums\AccountPlan;
 use App\Enums\AccountStatus;
 use App\Exceptions\AccountConnectException;
+use App\Exceptions\ReserveTokenUnavailableException;
 use App\Models\Account;
+use App\Models\AccountReserveToken;
 use App\Services\Accounts\PlanResolver;
 use App\Services\Connect\ConnectDraft;
 use App\Services\Connect\ConnectResolution;
 use App\Services\Contracts\AccountDisconnecterContract;
 use Illuminate\Database\QueryException;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Throwable;
 
@@ -192,6 +196,40 @@ class AccountConnectService implements AccountDisconnecterContract
         }
 
         return ConnectResolution::pending($this->stashPending($token, $profile, $email, $orgUuid));
+    }
+
+    /**
+     * Reconnect `$account` with a token from its reserve pool instead of a
+     * pasted code: the token becomes the account's own grant and leaves the
+     * pool without being tied to any device. The reserve row is locked so it
+     * cannot also be handed to a device. The stored access token may already
+     * be expired; the probe's refresh replaces it.
+     *
+     * @param  Account  $account  the account to reconnect
+     * @param  int  $reserveTokenId  the picked reserve token
+     * @return void
+     *
+     * @throws ReserveTokenUnavailableException when the token is used, discarded, expired or belongs to another account
+     */
+    public function connectFromReserve(Account $account, int $reserveTokenId): void
+    {
+        DB::transaction(function () use ($account, $reserveTokenId): void {
+            $reserve = AccountReserveToken::query()->lockForUpdate()->find($reserveTokenId);
+            if ($reserve === null || $reserve->account_id !== $account->id || ! $reserve->isAvailable()) {
+                throw new ReserveTokenUnavailableException('That reserve token was just used or expired. Pick another.');
+            }
+
+            $now = Carbon::now();
+            $accessSeconds = (int) $now->diffInSeconds($reserve->access_expires_at, false);
+            $sessionSeconds = (int) $now->diffInSeconds($reserve->session_expires_at, false);
+
+            $this->writeGrant($account, $reserve->access_token, $reserve->refresh_token, $accessSeconds, $sessionSeconds);
+            $account->save();
+
+            $reserve->update(['used_at' => $now]);
+        });
+
+        $this->probeBestEffort($account);
     }
 
     /**
