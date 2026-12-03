@@ -20,12 +20,16 @@ use Filament\Tables\Columns\ImageColumn;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Enums\FiltersLayout;
 use Filament\Tables\Filters\SelectFilter;
+use Filament\Tables\Filters\TrashedFilter;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\SoftDeletingScope;
 
 /**
  * Admin management of `User`s: users self-register via Slack OAuth (no
- * create/delete here). The Edit page exposes the only mutable field — roles,
+ * create here). A super_admin removes (soft deletes) and restores a user from
+ * the View page; the list's trashed filter finds removed users. The Edit page
+ * exposes the only mutable field — roles,
  * the sole UI surface for granting/revoking admin-panel access and its
  * Shield-generated permissions. The View page is read-only: basic identity
  * plus the accounts the user belongs to and the events they've logged,
@@ -130,6 +134,7 @@ class UserResource extends Resource
                     ->sortable(),
             ])
             ->filters([
+                TrashedFilter::make(),
                 SelectFilter::make('range')
                     ->label('Usage window')
                     ->options(['1' => 'Today', '7' => 'Last 7 days', '30' => 'Last 30 days', '0' => 'All time'])
@@ -179,8 +184,18 @@ class UserResource extends Resource
     }
 
     /**
+     * Resolve a page's record including removed users, so their View page opens for Restore.
+     *
+     * @return Builder<User>
+     */
+    public static function getRecordRouteBindingEloquentQuery(): Builder
+    {
+        return parent::getRecordRouteBindingEloquentQuery()->withoutGlobalScopes([SoftDeletingScope::class]);
+    }
+
+    /**
      * Register this resource's pages: list, edit, and view — users
-     * self-register via Slack OAuth, so there is no create/delete page here.
+     * self-register via Slack OAuth, so there is no create page here.
      * Row clicks on the index page land on `view` by Filament's default
      * convention.
      *
