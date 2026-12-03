@@ -119,7 +119,7 @@ class UsageAnalytics extends Page
                     ->placeholder('All models'),
                 Select::make('user_id')
                     ->label('User')
-                    ->options(fn (): array => User::orderBy('name')->pluck('name', 'id')->all())
+                    ->options(fn (): array => User::withTrashed()->orderBy('name')->pluck('name', 'id')->all())
                     ->searchable()
                     ->placeholder('All users'),
             ]);

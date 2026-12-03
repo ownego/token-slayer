@@ -122,3 +122,17 @@ it('does offer a seat granted long ago and never touched', function () {
 
     Carbon::setTestNow();
 });
+
+it('leaves a removed user out of the stale seats', function () {
+    Carbon::setTestNow('2026-09-12 06:00:00');
+    $old = Account::factory()->connected()->create();
+    $new = Account::factory()->connected()->create();
+    $user = User::factory()->create();
+    livesOn($old, $user, '2026-08-16 09:00:00', 10, 1_000_000);
+    livesOn($new, $user, '2026-09-07 09:00:00', 5, 400_000);
+    $user->delete();
+
+    expect(app(StaleMembershipQuery::class)->get(collect([$old, $new]), RebalanceWindow::days(30)))->toBe([]);
+
+    Carbon::setTestNow();
+});

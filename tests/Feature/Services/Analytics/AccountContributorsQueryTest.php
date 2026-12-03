@@ -266,3 +266,13 @@ test('labels a member whose hook sends incomplete usage, and only while the coun
     expect($labels[$flagged->id])->toBe('Old hook, run tok update')
         ->and($labels[$cleared->id])->toBeNull();
 });
+
+it('leaves a removed user out of the account members', function () {
+    $account = Account::factory()->create();
+    $removed = User::factory()->create(['slack_handle' => 'gone']);
+    $account->users()->attach($removed->id, ['status' => MembershipStatus::Tracked->value]);
+    Event::factory()->for($removed)->create(['account_id' => $account->id, 'tokens' => 300, 'created_at' => now()]);
+    $removed->delete();
+
+    expect(app(AccountContributorsQuery::class)->get()[$account->id] ?? [])->toBe([]);
+});

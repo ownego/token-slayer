@@ -11,13 +11,12 @@ use App\Http\Controllers\Api\ProvisionedAccountController;
 use App\Http\Controllers\Api\StateController;
 use Illuminate\Support\Facades\Route;
 
-Route::middleware('hook.token')->group(function (): void {
-    Route::post('/events', [EventController::class, 'store']);
+Route::middleware('hook.token')->post('/events', [EventController::class, 'store']);
 
-    Route::prefix('provisioned')->group(function (): void {
-        Route::get('/', [ProvisionedAccountController::class, 'index']);
-        Route::post('/confirm', [ProvisionedAccountController::class, 'confirm']);
-    });
+// A removed user's machine still reaches these two, to learn which company accounts to drop.
+Route::middleware('hook.token:allow-offboarded')->prefix('provisioned')->group(function (): void {
+    Route::get('/', [ProvisionedAccountController::class, 'index']);
+    Route::post('/confirm', [ProvisionedAccountController::class, 'confirm']);
 });
 
 Route::get('/state', [StateController::class, 'show']);

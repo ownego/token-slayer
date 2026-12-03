@@ -146,7 +146,27 @@ class IdeAccessToken extends Model
 
         $token = self::whereKindAndHash('session_url', $tokenHash)->first();
 
-        return $token ? ['user' => $token->user, 'redirectPath' => $token->redirect_path ?? '/'] : null;
+        // A removed user's token resolves no user, so it signs nobody in.
+        $user = $token?->user;
+
+        return $user ? ['user' => $user, 'redirectPath' => $token->redirect_path ?? '/'] : null;
+    }
+
+    /**
+     * Take every token of `$user` out of use: bearers are revoked, and one-time and
+     * session-URL tokens not yet used expire now.
+     *
+     * @param  User  $user  the user whose tokens end
+     * @return void
+     */
+    public static function revokeAllFor(User $user): void
+    {
+        self::query()->where('user_id', $user->id)->where('kind', 'bearer')->whereNull('revoked_at')
+            ->update(['revoked_at' => now()]);
+
+        self::query()->where('user_id', $user->id)->where('kind', '!=', 'bearer')->whereNull('consumed_at')
+            ->where('expires_at', '>', now())
+            ->update(['expires_at' => now()]);
     }
 
     public function revoke(): void

@@ -38,6 +38,7 @@ hooks on dev machines ──POST /api/events──▶ EventController
 | `Services/Provisioning/`, `Connect/`, `Contracts/` | Device grant resolution/backfills; connect-flow value objects; provider contracts (`UsageProberContract`, `GrantRevokerContract`, `AccountDisconnecterContract`) |
 | `Services/GitHub/`, `Client/` | slayer-cli release relay (`GitHubClient`, `ReleaseResolver`, `CachedLatestVersion`); `ReleaseArtifacts` (rendered install scripts + digests) |
 | `Services/Recap/`, `Slack/`, `Roles/` | Scheduled Slack recap; Slack display-name fetch; Shield default-role permissions |
+| `Services/Users/` | `OffboardUser`: remove a user who left and revoke their grants, IDE tokens, sessions and roles (see `.ai/domain/accounts.md`) |
 | `Support/` | `CacheKeys` (central cache-key registry + invalidation), `DamageResult`, `HookVersionStatus`, `ModelName` |
 | `Enums/`, `Exceptions/`, `Listeners/`, `Notifications/`, `Policies/` | String-backed enums (`Provider`, `AccountStatus`, `MembershipStatus`, …); named domain exceptions; `AnnounceBossKill`, `ClearCharacterRoommatesCache`, `SendReauthAlert`; Slack notifications; Filament policies |
 

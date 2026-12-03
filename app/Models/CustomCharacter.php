@@ -5,6 +5,7 @@ namespace App\Models;
 use App\Enums\CustomSpriteState;
 use App\Enums\CustomSpriteType;
 use App\Services\CustomCharacter\CustomCharacterStore;
+use Database\Factories\CustomCharacterFactory;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -28,7 +29,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  */
 class CustomCharacter extends CustomSprite
 {
-    /** @use HasFactory<\Database\Factories\CustomCharacterFactory> */
+    /** @use HasFactory<CustomCharacterFactory> */
     use HasFactory;
 
     /**
@@ -76,11 +77,13 @@ class CustomCharacter extends CustomSprite
     /**
      * The user this character belongs to.
      *
+     * A removed user is included, so history keeps their name.
+     *
      * @return BelongsTo<User, $this>
      */
     public function user(): BelongsTo
     {
-        return $this->belongsTo(User::class);
+        return $this->belongsTo(User::class)->withTrashed();
     }
 
     /**

@@ -30,9 +30,14 @@ class Event extends Model
         ];
     }
 
+    /**
+     * The user who logged this event. A removed user is included, so history keeps their name.
+     *
+     * @return BelongsTo<User, $this>
+     */
     public function user(): BelongsTo
     {
-        return $this->belongsTo(User::class);
+        return $this->belongsTo(User::class)->withTrashed();
     }
 
     public function boss(): BelongsTo

@@ -82,6 +82,10 @@ The user's machine completes the handoff:
    - for `removed`, revokes and stamps `deprovisioned_at` on this device's newest grant, or writes a tombstone. It does this only when the user already has an `account_user` row, so a token holder can't plant tombstones on foreign accounts;
    - is additive-only and idempotent. A failure on one org is reported and swallowed, never a 500.
 
+### Removed users (offboarding)
+
+A super_admin removes a user who left from the user's View page (*Remove user*): the user is soft deleted (`users.deleted_at`) and `Services/Users/OffboardUser` revokes their live grants (Codex through OpenAI, Claude locally only), IDE tokens, web sessions and roles; each step is reported on failure and never skips the others, and *Revoke access again* repeats it. *Restore* brings the user back with their fighter, but nothing revoked comes back. The hook token hash is kept so the machine can still reach `/api/provisioned` (`hook.token:allow-offboarded`): it answers `offboarded: true`, serves no grant, skips the claim and lists every company Claude org the user is a member of (any status) or was ever granted in `remove`; `confirm` applies only `removed`. Fleet quota, stale seats and home-account resolution leave removed users out; history relations (`Event`, `Device`, `Boss`, custom fighter and minion models) still read them.
+
 ## Quota tracking
 
 The server holds an **independent OAuth grant per account**, so it never collides with developers' own tokens. Constants live in `config/token_slayer.php` (`anthropic.*`, `probe.*`, `session_anchor.*`).

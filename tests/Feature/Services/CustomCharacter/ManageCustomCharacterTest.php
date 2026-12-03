@@ -1,15 +1,25 @@
 <?php
 
+use App\Enums\FighterCharacter;
 use App\Events\FighterCharacterChanged;
+use App\Exceptions\CustomCharacterBusyException;
+use App\Exceptions\CustomCharacterDraftMissingException;
 use App\Exceptions\CustomCharacterVersionException;
 use App\Models\CustomCharacter;
+use App\Models\CustomCharacterDraft;
 use App\Models\CustomCharacterVersion;
 use App\Models\User;
 use App\Services\CustomCharacter\ConfirmCustomCharacter;
+use App\Services\CustomCharacter\CustomCharacterStore;
 use App\Services\CustomCharacter\DeleteCustomCharacterVersion;
+use App\Services\CustomCharacter\DiscardCustomCharacterDraft;
+use App\Services\CustomCharacter\EquipCustomCharacter;
 use App\Services\CustomCharacter\EquipCustomCharacterVersion;
+use App\Services\CustomCharacter\EquipRosterCharacter;
 use App\Services\CustomCharacter\RemoveCustomCharacter;
 use App\Services\CustomCharacter\RenameCustomCharacter;
+use App\Support\CacheKeys;
+use Illuminate\Contracts\Cache\Lock;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Storage;
@@ -126,18 +136,18 @@ test('removing the fighter deletes the row, every version and every file, and te
 
 test('removing keeps the roster character the player had equipped, as the fallback', function () {
     $character = CustomCharacter::factory()->create();
-    $character->user->forceFill(['equipped_character' => App\Enums\FighterCharacter::Werebear])->save();
+    $character->user->forceFill(['equipped_character' => FighterCharacter::Werebear])->save();
 
     app(RemoveCustomCharacter::class)->execute($character);
 
-    expect($character->user->fresh()->equipped_character)->toBe(App\Enums\FighterCharacter::Werebear)
+    expect($character->user->fresh()->equipped_character)->toBe(FighterCharacter::Werebear)
         ->and($character->user->fresh()->characterForBoss(null))->toBe('werebear');
 });
 
-test('deleting a user leaves no files of theirs behind', function () {
+test('deleting a user for good leaves no files of theirs behind', function () {
     [$user, $first, $second] = userWithTwoVersions();
 
-    $user->delete();
+    $user->forceDelete();
 
     Storage::disk('public')->assertMissing("custom-characters/{$user->id}/{$first}/idle.png");
     Storage::disk('public')->assertMissing("custom-characters/{$user->id}/{$second}/idle.png");
@@ -147,12 +157,12 @@ test('deleting a user leaves no files of theirs behind', function () {
  * Holds the player's lock, as a build running in another tab would.
  *
  * @param  User  $user  the player
- * @return Illuminate\Contracts\Cache\Lock the held lock; release it to let the player's changes through
+ * @return Lock the held lock; release it to let the player's changes through
  */
-function holdPlayersLock(User $user): Illuminate\Contracts\Cache\Lock
+function holdPlayersLock(User $user): Lock
 {
     config(['token_slayer.custom_character.lock_seconds' => 0]);
-    $held = Cache::lock(App\Support\CacheKeys::customCharacterBuild($user->id), 30);
+    $held = Cache::lock(CacheKeys::customCharacterBuild($user->id), 30);
     $held->get();
 
     return $held;
@@ -164,7 +174,7 @@ test('removing the fighter also drops a pending draft and its files, so no previ
 
     app(RemoveCustomCharacter::class)->execute($user->customCharacter);
 
-    expect(App\Models\CustomCharacterDraft::count())->toBe(0);
+    expect(CustomCharacterDraft::count())->toBe(0);
     Storage::disk('public')->assertMissing("custom-characters/{$user->id}/staged/{$draft->version_hash}/idle.png");
 });
 
@@ -173,7 +183,7 @@ test('removing the fighter waits for the players other changes instead of racing
     $held = holdPlayersLock($user);
 
     expect(fn () => app(RemoveCustomCharacter::class)->execute($user->customCharacter))
-        ->toThrow(App\Exceptions\CustomCharacterBusyException::class);
+        ->toThrow(CustomCharacterBusyException::class);
 
     expect(CustomCharacter::count())->toBe(1);
     $held->release();
@@ -186,8 +196,8 @@ test('discarding the draft waits for the players other changes instead of racing
     $draft = stagedFor($user);
     holdPlayersLock($user);
 
-    expect(fn () => app(App\Services\CustomCharacter\DiscardCustomCharacterDraft::class)->execute($user))
-        ->toThrow(App\Exceptions\CustomCharacterBusyException::class);
+    expect(fn () => app(DiscardCustomCharacterDraft::class)->execute($user))
+        ->toThrow(CustomCharacterBusyException::class);
 
     expect($user->fresh()->customCharacterDraft->version_hash)->toBe($draft->version_hash);
     Storage::disk('public')->assertExists("custom-characters/{$user->id}/staged/{$draft->version_hash}/idle.png");
@@ -196,9 +206,9 @@ test('discarding the draft waits for the players other changes instead of racing
 test('a versions files go while the lock is still held, so a re-confirm cannot slip in between', function () {
     [$user, $first] = userWithTwoVersions();
     $lockHeldWhenFilesGo = null;
-    $this->partialMock(App\Services\CustomCharacter\CustomCharacterStore::class, function ($store) use ($user, &$lockHeldWhenFilesGo) {
+    $this->partialMock(CustomCharacterStore::class, function ($store) use ($user, &$lockHeldWhenFilesGo) {
         $store->shouldReceive('forgetVersion')->once()->andReturnUsing(function () use ($user, &$lockHeldWhenFilesGo): void {
-            $probe = Cache::lock(App\Support\CacheKeys::customCharacterBuild($user->id), 5);
+            $probe = Cache::lock(CacheKeys::customCharacterBuild($user->id), 5);
             $lockHeldWhenFilesGo = ! $probe->get();
             $probe->release();
         });
@@ -216,26 +226,26 @@ test('renaming waits for the players other changes, and strips control and bidi 
     expect($rename->execute($character->user, "Sir\u{202E} Pixel\u{0007}\u{200B}\n")->name)->toBe('Sir Pixel');
 
     holdPlayersLock($character->user);
-    expect(fn () => $rename->execute($character->user, 'Late'))->toThrow(App\Exceptions\CustomCharacterBusyException::class);
+    expect(fn () => $rename->execute($character->user, 'Late'))->toThrow(CustomCharacterBusyException::class);
 });
 
 test('equipping the custom fighter or a roster character goes through the lock and tells the battlefield', function () {
     [$user] = userWithTwoVersions();
     $user->customCharacter->update(['active' => false]);
 
-    app(App\Services\CustomCharacter\EquipCustomCharacter::class)->execute($user);
+    app(EquipCustomCharacter::class)->execute($user);
     expect($user->customCharacter()->first()->active)->toBeTrue();
 
-    app(App\Services\CustomCharacter\EquipRosterCharacter::class)->execute($user, App\Enums\FighterCharacter::Werebear);
+    app(EquipRosterCharacter::class)->execute($user, FighterCharacter::Werebear);
     expect($user->customCharacter()->first()->active)->toBeFalse()
-        ->and($user->fresh()->equipped_character)->toBe(App\Enums\FighterCharacter::Werebear);
+        ->and($user->fresh()->equipped_character)->toBe(FighterCharacter::Werebear);
     Event::assertDispatchedTimes(FighterCharacterChanged::class, 2);
 
     holdPlayersLock($user);
-    expect(fn () => app(App\Services\CustomCharacter\EquipCustomCharacter::class)->execute($user))
-        ->toThrow(App\Exceptions\CustomCharacterBusyException::class)
-        ->and(fn () => app(App\Services\CustomCharacter\EquipRosterCharacter::class)->execute($user, App\Enums\FighterCharacter::Werebear))
-        ->toThrow(App\Exceptions\CustomCharacterBusyException::class);
+    expect(fn () => app(EquipCustomCharacter::class)->execute($user))
+        ->toThrow(CustomCharacterBusyException::class)
+        ->and(fn () => app(EquipRosterCharacter::class)->execute($user, FighterCharacter::Werebear))
+        ->toThrow(CustomCharacterBusyException::class);
 });
 
 test('a player cannot confirm, equip or delete another players draft or version', function () {
@@ -244,7 +254,7 @@ test('a player cannot confirm, equip or delete another players draft or version'
     $theirDraft = stagedFor($theirs->user);
 
     expect(fn () => app(ConfirmCustomCharacter::class)->execute($user, $theirDraft->version_hash))
-        ->toThrow(App\Exceptions\CustomCharacterDraftMissingException::class)
+        ->toThrow(CustomCharacterDraftMissingException::class)
         ->and(fn () => app(DeleteCustomCharacterVersion::class)->execute($user, $theirs->version_hash))
         ->toThrow(CustomCharacterVersionException::class)
         ->and(fn () => app(EquipCustomCharacterVersion::class)->execute($user, $theirs->version_hash))

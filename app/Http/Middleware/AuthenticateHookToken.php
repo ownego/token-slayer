@@ -10,6 +10,14 @@ use Symfony\Component\HttpFoundation\Response;
 class AuthenticateHookToken
 {
     /**
+     * Route parameter (`hook.token:allow-offboarded`) that lets a removed user's token through,
+     * so their machine can still learn which company accounts to drop.
+     *
+     * @var string
+     */
+    public const string ALLOW_OFFBOARDED = 'allow-offboarded';
+
+    /**
      * Handle an incoming request.
      *
      * `$capability` is an optional route middleware parameter
@@ -22,7 +30,9 @@ class AuthenticateHookToken
      * authorizing immediately, not just at the panel's own gate.
      *
      * @param  Closure(Request): (Response)  $next
-     * @param  string|null  $capability  `'admin'` to additionally require a role, or null for identity only
+     *                                              A removed (soft-deleted) user's token answers 401 `offboarded` on every route except
+     *                                              those that pass `'allow-offboarded'`; an unknown token keeps `unauthenticated`.
+     * @param  string|null  $capability  `'admin'` to additionally require a role, `'allow-offboarded'` to admit a removed user, or null for identity only
      */
     public function handle(Request $request, Closure $next, ?string $capability = null): Response
     {
@@ -32,10 +42,14 @@ class AuthenticateHookToken
             return response()->json(['error' => 'unauthenticated'], 401);
         }
 
-        $user = User::where('hook_token', hash('sha256', $token))->first();
+        $user = User::withTrashed()->where('hook_token', hash('sha256', $token))->first();
 
         if (! $user) {
             return response()->json(['error' => 'unauthenticated'], 401);
+        }
+
+        if ($user->trashed() && $capability !== self::ALLOW_OFFBOARDED) {
+            return response()->json(['error' => 'offboarded'], 401);
         }
 
         if ($capability === 'admin' && ! $user->roles()->exists()) {

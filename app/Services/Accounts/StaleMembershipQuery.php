@@ -111,6 +111,7 @@ final class StaleMembershipQuery
         $rows = DB::table('account_user')
             ->whereIn('account_id', $accountIds)
             ->where('status', MembershipStatus::Tracked->value)
+            ->whereIn('user_id', User::query()->select('id'))
             ->get(['user_id', 'account_id']);
 
         $seated = $this->seatedAt($accountIds);

@@ -59,6 +59,7 @@ final class AccountContributorsQuery
                     ->on('account_user.user_id', '=', 'events.user_id');
             })
             ->whereNotNull('events.account_id')
+            ->whereNull('users.deleted_at')
             ->when($filters !== null, fn ($q) => $q->whereBetween('events.created_at', [$filters->from, $filters->to]))
             ->groupBy('events.account_id', 'users.id', 'users.slack_handle', 'users.display_name', 'users.name', 'users.avatar_url', 'users.incomplete_events', 'users.incomplete_reason', 'account_user.status')
             ->selectRaw('events.account_id as account_id')
@@ -69,6 +70,7 @@ final class AccountContributorsQuery
 
         $memberRows = DB::table('account_user')
             ->join('users', 'users.id', '=', 'account_user.user_id')
+            ->whereNull('users.deleted_at')
             ->whereIn('account_user.status', [MembershipStatus::Tracked->value, MembershipStatus::Pending->value])
             ->select('account_user.account_id', 'account_user.status', 'users.id as user_id', 'users.slack_handle', 'users.display_name', 'users.name', 'users.avatar_url', 'users.incomplete_events', 'users.incomplete_reason')
             ->get();

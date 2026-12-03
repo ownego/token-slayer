@@ -1,6 +1,7 @@
 <?php
 
 use App\Models\Boss;
+use App\Models\IdeAccessToken;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 
@@ -63,4 +64,13 @@ test('battlefield without embed still renders the Profile pill for normal web us
     $response = $this->actingAs($user)->get('/battlefield')->assertOk();
 
     expect($response->getContent())->toContain("\$dispatch('open-fighter-sheet', { tab: 'profile' })");
+});
+
+test('a removed user\'s one-time IDE session URL signs nobody in', function () {
+    $user = User::factory()->create();
+    [$plain] = IdeAccessToken::issueSessionUrl($user, '/battlefield?embed=ide', 60);
+    $user->delete();
+
+    $this->get('/battlefield?embed=ide&_t='.$plain)->assertRedirect(route('slack.login'));
+    $this->assertGuest();
 });

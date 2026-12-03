@@ -18,6 +18,7 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
+use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
 use Spatie\Permission\Traits\HasRoles;
@@ -26,7 +27,7 @@ use Spatie\Permission\Traits\HasRoles;
 class User extends Authenticatable implements FilamentUser
 {
     /** @use HasFactory<UserFactory> */
-    use HasFactory, HasRoles, Notifiable;
+    use HasFactory, HasRoles, Notifiable, SoftDeletes;
 
     /**
      * The attributes that are mass assignable.
@@ -200,7 +201,7 @@ class User extends Authenticatable implements FilamentUser
      */
     protected static function booted(): void
     {
-        static::deleted(function (User $user): void {
+        static::forceDeleted(function (User $user): void {
             app(CustomCharacterStore::class)->forget($user->id);
             app(CustomMinionStore::class)->forget($user->id);
         });
@@ -251,6 +252,28 @@ class User extends Authenticatable implements FilamentUser
     public function isAdministrator(): bool
     {
         return $this->roles()->exists();
+    }
+
+    /**
+     * Whether this user holds Shield's super_admin role.
+     *
+     * @return bool
+     */
+    public function isSuperAdmin(): bool
+    {
+        return $this->hasRole(config('filament-shield.super_admin.name'));
+    }
+
+    /**
+     * Whether this user may remove `$target`: only a super_admin, and never themself, because
+     * a role permission could reach every user through a default role.
+     *
+     * @param  User  $target  the user to remove or restore
+     * @return bool
+     */
+    public function canOffboard(User $target): bool
+    {
+        return $this->isSuperAdmin() && ! $this->is($target);
     }
 
     /**

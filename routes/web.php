@@ -109,7 +109,8 @@ Route::middleware('auth')->group(function (): void {
         return redirect()->route('battlefield')->with('open_sheet', $request);
     })->whereIn('target', ['character', 'editor', 'minions'])->name('battlefield.open-sheet');
 
-    Route::get('/avatars/{user}', AvatarProxyController::class)->name('avatar');
+    // withTrashed: history and leaderboards keep showing a removed user's face.
+    Route::get('/avatars/{user}', AvatarProxyController::class)->name('avatar')->withTrashed();
 
     Route::get('/history', [HistoryController::class, 'index'])->name('history');
 

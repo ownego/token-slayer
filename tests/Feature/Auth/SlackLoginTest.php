@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\Auth\SlackController;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
@@ -247,4 +248,32 @@ test('slack callback clears the retry flag once a login succeeds', function () {
     $this->get('/auth/slack/callback');
 
     expect(Cache::has('slack_login_retried:127.0.0.1'))->toBeFalse();
+});
+
+test('a removed user signing in with Slack is refused and gets no new account', function () {
+    Http::fake(['slack.com/api/users.info*' => Http::response(usersInfoResponse(['display_name' => 'alice']))]);
+    User::factory()->create(['slack_user_id' => 'U123'])->delete();
+    bindSlackProvider(fakeSlackUser());
+
+    $this->get('/auth/slack/callback')
+        ->assertRedirect('/')
+        ->assertSessionHas('error', SlackController::REMOVED_MESSAGE);
+
+    expect(User::withTrashed()->count())->toBe(1)
+        ->and(User::withTrashed()->sole()->trashed())->toBeTrue();
+    $this->assertGuest();
+    $this->get('/')->assertSee(SlackController::REMOVED_MESSAGE);
+});
+
+test('a new Slack account whose email belongs to a removed user is refused', function () {
+    Http::fake(['slack.com/api/users.info*' => Http::response(usersInfoResponse(['display_name' => 'alice']))]);
+    User::factory()->create(['slack_user_id' => 'UOLD', 'email' => 'alice@example.com'])->delete();
+    bindSlackProvider(fakeSlackUser(['id' => 'UNEW']));
+
+    $this->get('/auth/slack/callback')
+        ->assertRedirect('/')
+        ->assertSessionHas('error', SlackController::REMOVED_MESSAGE);
+
+    expect(User::withTrashed()->count())->toBe(1);
+    $this->assertGuest();
 });

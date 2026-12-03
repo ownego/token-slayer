@@ -81,24 +81,24 @@ test('keeps one minion draft per player', function () {
         ->and(fn () => CustomMinionDraft::create($attributes))->toThrow(QueryException::class);
 });
 
-test('deletes a player\'s minions and draft with the player', function () {
+test('deletes a player\'s minions and draft when the player is deleted for good', function () {
     $minion = CustomMinion::factory()->create();
     $user = $minion->user;
     CustomMinionDraft::create(['user_id' => $user->id, 'version_hash' => 'abc123def456', 'animations' => [], 'body_px' => 22]);
 
-    $user->delete();
+    $user->forceDelete();
 
     expect(CustomMinion::count())->toBe(0)->and(CustomMinionDraft::count())->toBe(0);
 });
 
-test('deleting a player clears their minion files and leaves other players\' alone', function () {
+test('deleting a player for good clears their minion files and leaves other players\' alone', function () {
     Storage::fake('public');
     $user = User::factory()->create();
     $other = User::factory()->create();
     Storage::disk('public')->put("custom-minions/{$user->id}/abc123def456/idle.png", 'x');
     Storage::disk('public')->put("custom-minions/{$other->id}/abc123def456/idle.png", 'x');
 
-    $user->delete();
+    $user->forceDelete();
 
     Storage::disk('public')->assertMissing("custom-minions/{$user->id}/abc123def456/idle.png");
     Storage::disk('public')->assertExists("custom-minions/{$other->id}/abc123def456/idle.png");

@@ -104,3 +104,11 @@ test('falls back to the stored URL when Slack has no 192px variant', function ()
 
     expect($this->actingAs($user)->get(route('avatar', $user))->assertOk()->getContent())->toBe('ORIGINAL');
 });
+
+test('keeps serving a removed user\'s avatar to the history that shows them', function () {
+    Http::fake(['avatars.slack-edge.com/*' => Http::response('FAKE_JPEG_BYTES', 200, ['Content-Type' => 'image/jpeg'])]);
+    $removed = User::factory()->create(['avatar_url' => 'https://avatars.slack-edge.com/gone.jpg']);
+    $removed->delete();
+
+    $this->actingAs(User::factory()->create())->get(route('avatar', $removed))->assertOk();
+});

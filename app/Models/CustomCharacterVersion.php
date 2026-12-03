@@ -4,6 +4,7 @@ namespace App\Models;
 
 use App\Enums\CustomSpriteState;
 use App\Enums\CustomSpriteType;
+use Database\Factories\CustomCharacterVersionFactory;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -20,7 +21,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  */
 class CustomCharacterVersion extends CustomSprite
 {
-    /** @use HasFactory<\Database\Factories\CustomCharacterVersionFactory> */
+    /** @use HasFactory<CustomCharacterVersionFactory> */
     use HasFactory;
 
     /**
@@ -60,11 +61,13 @@ class CustomCharacterVersion extends CustomSprite
     /**
      * The player this version belongs to.
      *
+     * A removed user is included, so history keeps their name.
+     *
      * @return BelongsTo<User, $this>
      */
     public function user(): BelongsTo
     {
-        return $this->belongsTo(User::class);
+        return $this->belongsTo(User::class)->withTrashed();
     }
 
     /**
