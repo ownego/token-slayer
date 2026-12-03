@@ -309,6 +309,28 @@ final class AccountProvisioningService implements GrantRevokerContract
     }
 
     /**
+     * Every company Claude account a removed user's machine may still hold: those they are a
+     * member of in any status, and those ever granted to one of their devices.
+     *
+     * @param  User  $user  the removed user
+     * @return array<int, array{org_uuid: string}>
+     */
+    public function removableOnOffboarding(User $user): array
+    {
+        $device_ids = $user->devices()->pluck('id');
+
+        return Account::query()
+            ->where(fn ($query) => $query
+                ->whereHas('users', fn ($users) => $users->withTrashed()->whereKey($user->id))
+                ->orWhereHas('provisionedGrants', fn ($grants) => $grants->whereIn('device_id', $device_ids)))
+            ->whereHas('claudeCredential', fn ($query) => $query->whereNotNull('organization_uuid'))
+            ->with('claudeCredential')
+            ->get()
+            ->map(fn (Account $account): array => ['org_uuid' => $account->organization_uuid])
+            ->all();
+    }
+
+    /**
      * Confirm the CLI's reconcile: promote each `set_up` org Pending→Tracked
      * behind the live-grant guard, and for each `removed` org, kill THIS
      * device's newest grant — revoked (status Revoked, `revoked_at` set,
