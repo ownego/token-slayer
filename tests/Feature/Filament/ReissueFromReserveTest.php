@@ -65,3 +65,21 @@ it('rejects a reserve token used by someone else while the modal was open', func
 
     expect($old->fresh()->status)->toBe(GrantStatus::Claimed);
 });
+
+it('refuses to reissue a grant of a removed user', function (): void {
+    $admin = User::factory()->admin()->create();
+    $account = Account::factory()->create();
+    $device = Device::factory()->for(User::factory())->create(['device_id' => 'fp-1']);
+    $old = AccountProvisionedGrant::factory()->for($account)->for($device)->claimed()->create();
+    $reserve = AccountReserveToken::factory()->for($account)->create(['session_expires_at' => now()->addDays(4)]);
+    $device->user->delete();
+
+    Livewire::actingAs($admin)
+        ->test(ProvisionsRelationManager::class, ['ownerRecord' => $account, 'pageClass' => EditAccount::class])
+        ->mountTableAction('reissue', record: $old)
+        ->callMountedAction()
+        ->assertNotified('Reissue failed');
+
+    expect(AccountProvisionedGrant::query()->live()->where('device_id', $device->id)->pluck('id')->all())->toBe([$old->id])
+        ->and($reserve->fresh()->used_grant_id)->toBeNull();
+});

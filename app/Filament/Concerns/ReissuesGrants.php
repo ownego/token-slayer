@@ -89,6 +89,13 @@ trait ReissuesGrants
                 $grant = AccountProvisionedGrant::query()->with(['account', 'device.user'])->findOrFail($arguments['grantId']);
                 $service = app(AccountProvisioningService::class);
 
+                if ($grant->device->user->trashed()) {
+                    Notification::make()->danger()->title('Reissue failed')
+                        ->body('This user was removed. Restore them before reissuing.')->send();
+
+                    return;
+                }
+
                 try {
                     if (TokenSourceFields::usesReserve($data)) {
                         $service->provisionFromReserve($grant->device->user, $grant->account, $grant->device, (int) $data['reserve_token_id']);
