@@ -255,6 +255,28 @@ class User extends Authenticatable implements FilamentUser
     }
 
     /**
+     * Whether this user holds Shield's super_admin role.
+     *
+     * @return bool
+     */
+    public function isSuperAdmin(): bool
+    {
+        return $this->hasRole(config('filament-shield.super_admin.name'));
+    }
+
+    /**
+     * Whether this user may remove `$target`: only a super_admin, and never themself, because
+     * a role permission could reach every user through a default role.
+     *
+     * @param  User  $target  the user to remove or restore
+     * @return bool
+     */
+    public function canOffboard(User $target): bool
+    {
+        return $this->isSuperAdmin() && ! $this->is($target);
+    }
+
+    /**
      * Whether this user can reach the admin panel. A user with any assigned
      * role gets in; additionally, while any role is flagged `is_default`,
      * every user gets in (default roles are virtual — see
