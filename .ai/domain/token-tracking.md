@@ -5,7 +5,7 @@ Related: `accounts.md` (who the usage is attributed to), `broadcasting.md` (ever
 ## Life of a hook event (end to end)
 
 1. **Developer machine.** Claude Code / Codex / Antigravity fires a hook → `~/.config/{namespace}/send-hook.sh` (rendered from `resources/views/install-script.blade.php`, or its PowerShell twin). For `Stop`/`SubagentStop` only, it reads the transcript locally and adds `tokens`, `models`, `input_tokens`, `cache_*` to the body. It sources the user's `custom.sh`, then filters the body to the whitelist below and `POST`s it (3 s curl timeout, backgrounded — the hook never blocks a session).
-2. **`POST /api/events?provider=…`** → `hook.token` middleware (`AuthenticateHookToken`): `sha256(bearer)` must equal `users.hook_token` (only the hash is stored — `HookTokenRotator`). The user is exposed as `$request->user('hook')`.
+2. **`POST /api/events?provider=…`** → `hook.token` middleware (`AuthenticateHookToken`): `sha256(bearer)` must equal `users.hook_token` (only the hash is stored — `HookTokenRotator`). The user is exposed as `$request->user('hook')`. A removed (soft-deleted) user's token answers **401 `{"error":"offboarded"}`** with no write and no log on every `hook.token` route except the two `/api/provisioned` routes (`hook.token:allow-offboarded`); an unknown token keeps `unauthenticated`.
 3. **`EventController@store`** (`app/Http/Controllers/Api/EventController.php`), in order:
    1. `AccountResolver::resolve(account_org_id, account_email, provider)` → `?int $accountId` (see `accounts.md`).
    2. `hook_event_name` → kebab-case (`PreToolUse` → `pre-tool-use`).
