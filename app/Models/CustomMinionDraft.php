@@ -64,10 +64,12 @@ class CustomMinionDraft extends CustomSprite
     /**
      * The player who built it.
      *
+     * A removed user is included, so history keeps their name.
+     *
      * @return BelongsTo<User, $this>
      */
     public function user(): BelongsTo
     {
-        return $this->belongsTo(User::class);
+        return $this->belongsTo(User::class)->withTrashed();
     }
 }

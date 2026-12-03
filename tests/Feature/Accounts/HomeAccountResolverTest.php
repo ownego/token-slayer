@@ -79,3 +79,15 @@ it('leaves a member with no usage at all on the account that granted them a seat
 
     Carbon::setTestNow();
 });
+
+it('gives a removed user no home account, so rebalancing plans without them', function () {
+    Carbon::setTestNow('2026-09-12 06:00:00');
+    $account = Account::factory()->connected()->create();
+    $user = User::factory()->create();
+    livesOn($account, $user, '2026-09-07 09:00:00', 5, 400_000);
+    $user->delete();
+
+    expect(app(HomeAccountResolver::class)->resolve(collect([$account]), RebalanceWindow::days(30)))->toBe([]);
+
+    Carbon::setTestNow();
+});

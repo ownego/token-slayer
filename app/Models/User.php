@@ -201,7 +201,7 @@ class User extends Authenticatable implements FilamentUser
      */
     protected static function booted(): void
     {
-        static::deleted(function (User $user): void {
+        static::forceDeleted(function (User $user): void {
             app(CustomCharacterStore::class)->forget($user->id);
             app(CustomMinionStore::class)->forget($user->id);
         });

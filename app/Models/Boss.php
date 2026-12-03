@@ -30,9 +30,14 @@ class Boss extends Model
         ];
     }
 
+    /**
+     * The user who dealt the killing blow. A removed user is included, so history keeps their name.
+     *
+     * @return BelongsTo<User, $this>
+     */
     public function killingBlowUser(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'killing_blow_user_id');
+        return $this->belongsTo(User::class, 'killing_blow_user_id')->withTrashed();
     }
 
     public function events(): HasMany

@@ -5,6 +5,7 @@ namespace App\Models;
 use App\Enums\CustomSpriteState;
 use App\Enums\CustomSpriteType;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Factories\Factory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
@@ -17,7 +18,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  */
 class CustomCharacterDraft extends CustomSprite
 {
-    /** @use HasFactory<\Illuminate\Database\Eloquent\Factories\Factory<static>> */
+    /** @use HasFactory<Factory<static>> */
     use HasFactory;
 
     /**
@@ -55,10 +56,12 @@ class CustomCharacterDraft extends CustomSprite
     /**
      * The player who built it.
      *
+     * A removed user is included, so history keeps their name.
+     *
      * @return BelongsTo<User, $this>
      */
     public function user(): BelongsTo
     {
-        return $this->belongsTo(User::class);
+        return $this->belongsTo(User::class)->withTrashed();
     }
 }

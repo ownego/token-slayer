@@ -146,7 +146,10 @@ class IdeAccessToken extends Model
 
         $token = self::whereKindAndHash('session_url', $tokenHash)->first();
 
-        return $token ? ['user' => $token->user, 'redirectPath' => $token->redirect_path ?? '/'] : null;
+        // A removed user's token resolves no user, so it signs nobody in.
+        $user = $token?->user;
+
+        return $user ? ['user' => $user, 'redirectPath' => $token->redirect_path ?? '/'] : null;
     }
 
     public function revoke(): void

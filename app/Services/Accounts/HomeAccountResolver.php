@@ -5,6 +5,7 @@ namespace App\Services\Accounts;
 use App\Enums\MembershipStatus;
 use App\Models\Account;
 use App\Models\Event;
+use App\Models\User;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -58,6 +59,7 @@ final class HomeAccountResolver
         $rows = DB::table('account_user')
             ->whereIn('account_id', $accountIds)
             ->whereIn('status', [MembershipStatus::Tracked->value, MembershipStatus::Pending->value])
+            ->whereIn('user_id', User::query()->select('id'))
             ->orderBy('account_id')
             ->get(['user_id', 'account_id']);
 
