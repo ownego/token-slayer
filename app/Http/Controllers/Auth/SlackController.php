@@ -60,6 +60,14 @@ class SlackController extends Controller
      */
     private const string RESUME_FLOW = 'slack_login_resume';
 
+    /**
+     * Shown when a removed user, or a new Slack account carrying a removed user's email, signs
+     * in: only an admin restoring the old user lets them back.
+     *
+     * @var string
+     */
+    public const string REMOVED_MESSAGE = 'This account was removed. Ask an admin to restore your old user.';
+
     public function __construct(private SlackProfileFetcher $profiles) {}
 
     public function redirect(Request $request): SymfonyRedirectResponse
@@ -125,11 +133,16 @@ class SlackController extends Controller
             return $this->restartLogin();
         }
 
-        $existing = User::where('slack_user_id', $slackUserId)->first();
+        $existing = User::withTrashed()->where('slack_user_id', $slackUserId)->first();
+        $email = $slack->getEmail() ?? $slackUserId.'@slack.local';
+
+        if ($existing?->trashed() || ($existing === null && User::onlyTrashed()->where('email', $email)->exists())) {
+            return redirect('/')->with('error', self::REMOVED_MESSAGE);
+        }
 
         $attributes = [
             'name' => $slack->getName() ?? $slack->getNickname(),
-            'email' => $slack->getEmail() ?? $slackUserId.'@slack.local',
+            'email' => $email,
             'slack_handle' => $slack->getNickname(),
             'display_name' => $this->profiles->displayNameFor($slackUserId) ?? $slack->getName(),
             'avatar_url' => $slack->getAvatar(),

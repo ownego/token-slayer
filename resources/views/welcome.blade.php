@@ -1,7 +1,12 @@
 @extends('layouts.app')
 
 @section('content')
-    <main class="min-h-screen flex items-center justify-center bg-gray-50 px-4">
+    <main class="min-h-screen flex flex-col items-center justify-center gap-6 bg-gray-50 px-4">
+        @if (session('error'))
+            <p role="alert" class="max-w-md rounded-lg border border-red-200 bg-red-50 px-4 py-2 text-center text-sm font-medium text-red-700">
+                {{ session('error') }}
+            </p>
+        @endif
         <a
             href="{{ route('slack.login') }}"
             x-data="{ loading: false }"
