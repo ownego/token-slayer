@@ -28,3 +28,13 @@ it('offers the claude-ai provider option by its real stored value, not a display
     expect($html)->toContain('value="claude-ai"')
         ->and($html)->not->toContain('value="claude.ai"');
 });
+
+it('still offers a removed user in the user filter, so their past usage stays reachable', function () {
+    $admin = User::factory()->admin()->create();
+    User::factory()->create(['name' => 'Removed Person'])->delete();
+
+    $this->actingAs($admin)
+        ->get(UsageAnalytics::getUrl(panel: 'admin'))
+        ->assertOk()
+        ->assertSee('Removed Person');
+});
