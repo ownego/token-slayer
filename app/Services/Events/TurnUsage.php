@@ -15,6 +15,7 @@ final readonly class TurnUsage
      * @param  int  $inputTokens  fresh (non-cached) input tokens the turn consumed, for analytics only
      * @param  int  $cacheCreationInputTokens  input tokens spent writing to the prompt cache, for analytics only
      * @param  int  $cacheReadInputTokens  input tokens served from the prompt cache, for analytics only
+     * @param  bool  $isIncrease  whether the counts are only what grew since an earlier report, so zero input is expected
      */
     public function __construct(
         public int $tokens,
@@ -22,6 +23,7 @@ final readonly class TurnUsage
         public int $inputTokens = 0,
         public int $cacheCreationInputTokens = 0,
         public int $cacheReadInputTokens = 0,
+        public bool $isIncrease = false,
     ) {}
 
     /**
