@@ -1100,6 +1100,20 @@ test('the rendered Claude hook posts every message, keeps its cursor on a failed
 
     expect($seen)->toBe(['b2']);
 
+    $big = '';
+    for ($i = 0; $i < 1700; $i++) {
+        $big .= str_replace('"type":"assistant"', '"type":"assistant","pad":"'.str_repeat('p', 2000).'"', $row("s$i"));
+    }
+    file_put_contents($transcript, $big);
+    $dropCursors();
+    $subagent = json_encode(['hook_event_name' => 'SubagentStop', 'session_id' => 's', 'agent_id' => 'a', 'agent_transcript_path' => $transcript]);
+    @unlink($home.'/posted.json');
+    shell_exec('printf %s '.escapeshellarg($subagent)." | HOME=$home PATH=$home/fakebin:\$PATH bash $home/hook.sh");
+    for ($i = 0; $i < 50 && ! is_file($home.'/posted.json'); $i++) {
+        usleep(100_000);
+    }
+    expect(json_decode((string) file_get_contents($home.'/posted.json'), true)['messages'])->toHaveCount(1700);
+
     shell_exec('rm -rf '.escapeshellarg($home));
 })->skip(fn () => shell_exec('command -v jq') === null || shell_exec('command -v bash') === null, 'jq or bash is not installed');
 

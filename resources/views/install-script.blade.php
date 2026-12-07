@@ -320,7 +320,12 @@ if [ -x "$JQ" ]; then
       CUR_SIZE=$(wc -c < "$TRANSCRIPT" 2>/dev/null | tr -d ' ')
       CUR_SIZE=${CUR_SIZE:-0}
       if [ "$CUR_SIZE" -lt "$CUR_OFFSET" ]; then CUR_OFFSET=0; fi
-      if [ ! -r "$CUR_FILE" ] && [ "$CUR_SIZE" -gt "$CUR_WINDOW" ]; then CUR_OFFSET=$((CUR_SIZE - CUR_WINDOW)); fi
+      CUR_EVENT=$(printf '%s' "$BODY" | "$JQ" -r '.hook_event_name // ""' 2>/dev/null)
+      # A subagent's transcript is reported once, by one SubagentStop, so it is
+      # read from its start; any other transcript with no cursor starts at its tail.
+      if [ ! -r "$CUR_FILE" ] && [ "$CUR_SIZE" -gt "$CUR_WINDOW" ] && [ "$CUR_EVENT" != "SubagentStop" ]; then
+        CUR_OFFSET=$((CUR_SIZE - CUR_WINDOW))
+      fi
       LEDGER_NOW=$(date -u +%Y-%m-%dT%H:%M:%S.000Z)
       LEDGER_SINCE=$(cat "$LEDGER_DIR/ledger-since" 2>/dev/null)
       case "$LEDGER_SINCE" in
@@ -384,6 +389,24 @@ if [ -x "$JQ" ]; then
         MSG_CONSUMED=$(printf '%s' "$MSG_JSON" | "$JQ" -r '.consumed // 0' 2>/dev/null)
         ATTEMPT=$((ATTEMPT + 1))
       done
+      # A SubagentStop never comes again for its transcript: read up to three
+      # more windows now instead of leaving the rest of it uncounted.
+      if [ "$CUR_EVENT" = "SubagentStop" ]; then
+        CUR_BASE=$CUR_OFFSET
+        PASS=0
+        while [ "${MSG_CONSUMED:-0}" -gt 0 ] && [ $((CUR_OFFSET + MSG_CONSUMED)) -lt "$CUR_SIZE" ] && [ "$PASS" -lt 3 ]; do
+          CUR_OFFSET=$((CUR_OFFSET + MSG_CONSUMED))
+          NEXT_JSON=$(extract_messages)
+          NEXT_CONSUMED=$(printf '%s' "$NEXT_JSON" | "$JQ" -r '.consumed // 0' 2>/dev/null)
+          [ "${NEXT_CONSUMED:-0}" -gt 0 ] || break
+          MSG_JSON=$(printf '%s\n%s' "$MSG_JSON" "$NEXT_JSON" | "$JQ" -cs '{consumed: (.[0].consumed + .[1].consumed), messages: (.[0].messages + .[1].messages)}' 2>/dev/null)
+          MSG_CONSUMED=$NEXT_CONSUMED
+          PASS=$((PASS + 1))
+          CUR_TOTAL=$((CUR_OFFSET - CUR_BASE + NEXT_CONSUMED))
+        done
+        CUR_OFFSET=$CUR_BASE
+        MSG_CONSUMED=${CUR_TOTAL:-$(printf '%s' "$MSG_JSON" | "$JQ" -r '.consumed // 0' 2>/dev/null)}
+      fi
       # A whole window with no complete line is one huge row: step over it.
       if [ "${MSG_CONSUMED:-0}" = "0" ] && [ $((CUR_SIZE - CUR_OFFSET)) -ge "$CUR_WINDOW" ]; then
         MSG_CONSUMED="$CUR_WINDOW"
