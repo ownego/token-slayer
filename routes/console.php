@@ -17,6 +17,9 @@ Schedule::command('fighters:sweep-idle')->everyMinute();
 Schedule::command('custom-characters:prune-drafts')->dailyAt('04:00')->withoutOverlapping();
 Schedule::command('custom-characters:prune-orphans')->dailyAt('04:30')->withoutOverlapping()->onOneServer();
 
+// The usage ledger only needs to remember a message while a transcript can still send it again.
+Schedule::command('usage-ledger:prune-messages')->dailyAt('04:15')->withoutOverlapping()->onOneServer();
+
 // Keeps the install-script/wheel digests warm so POST /api/events never
 // resolves a GitHub release inline: that call has an 8s timeout while the
 // client's curl gives up after 3s.
