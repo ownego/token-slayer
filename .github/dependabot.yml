@@ -1,4 +1,5 @@
-# Weekly dependency PRs. Minor and patch updates share one PR per ecosystem; a major gets its own.
+# Weekly dependency PRs. Minor and patch updates of composer, npm and Gradle share one PR each;
+# every other update gets its own.
 # Security advisories are reported daily by .github/workflows/dependency-audit.yml.
 version: 2
 
@@ -10,7 +11,8 @@ updates:
       day: monday
       time: "08:00"
       timezone: Asia/Ho_Chi_Minh
-    # A release has to survive a week in public before it is proposed.
+    # A release has to survive a week in public before it is proposed. This does not hold for a
+    # Composer package pulled in by another update (dependabot/dependabot-core#16891).
     cooldown:
       default-days: 7
     commit-message:
@@ -18,6 +20,8 @@ updates:
     # Most past advisories were in indirect packages (Symfony, Guzzle), which are skipped by default.
     allow:
       - dependency-type: all
+    # Waiting majors count towards the limit (5 by default) and would hold back the weekly group.
+    open-pull-requests-limit: 10
     groups:
       composer:
         update-types: [minor, patch]
@@ -39,6 +43,9 @@ updates:
       # The battlefield is written for Phaser 3.
       - dependency-name: phaser
         update-types: ["version-update:semver-major"]
+      # Has to match engines.vscode: vsce refuses to package the extension with a newer one.
+      - dependency-name: "@types/vscode"
+    open-pull-requests-limit: 10
     groups:
       npm:
         update-types: [minor, patch]
@@ -69,6 +76,10 @@ updates:
       default-days: 7
     commit-message:
       prefix: "chore(deps)"
+    ignore:
+      # Bumped by hand: Dependabot reads the tag as PHP 8.4 with a fixed suffix, so it misses
+      # new image releases (-v5.1.6) and proposes PHP 8.5 instead.
+      - dependency-name: serversideup/php
 
   - package-ecosystem: github-actions
     directory: /
