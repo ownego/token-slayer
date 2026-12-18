@@ -2,7 +2,9 @@
 
 use App\Filament\Pages\UsageAnalytics;
 use App\Models\User;
+use Filament\Forms\Components\Select;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Livewire\Livewire;
 
 uses(RefreshDatabase::class);
 
@@ -33,8 +35,11 @@ it('still offers a removed user in the user filter, so their past usage stays re
     $admin = User::factory()->admin()->create();
     User::factory()->create(['name' => 'Removed Person'])->delete();
 
-    $this->actingAs($admin)
-        ->get(UsageAnalytics::getUrl(panel: 'admin'))
-        ->assertOk()
-        ->assertSee('Removed Person');
+    Livewire::actingAs($admin)
+        ->test(UsageAnalytics::class)
+        ->assertFormFieldExists('user_id', 'filtersForm', fn (Select $field): bool => in_array(
+            'Removed Person',
+            array_column($field->getOptionsForJs(), 'label'),
+            true,
+        ));
 });

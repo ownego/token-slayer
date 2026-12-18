@@ -16,6 +16,10 @@ use Livewire\Livewire;
 
 uses(RefreshDatabase::class);
 
+beforeEach(function () {
+    $this->actingAs(User::factory()->admin()->create());
+});
+
 test('the token volume chart renders with data for the default range', function () {
     $user = User::factory()->create();
     Event::factory()->for($user)->create(['provider' => 'claude-code', 'tokens' => 500, 'created_at' => now()->subDay()]);

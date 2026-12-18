@@ -116,7 +116,8 @@ test('renders the options inside the x-data attribute even for a hostile handle'
     $user = User::factory()->create(['slack_handle' => 'quote"injector']);
     Event::factory()->for($user)->create(['model' => 'claude-opus-5', 'tokens' => 100]);
 
-    $html = Livewire::test(TokensByModelChart::class, ['filters' => ['range' => 'all']])
+    $html = Livewire::actingAs(User::factory()->admin()->create())
+        ->test(TokensByModelChart::class, ['filters' => ['range' => 'all']])
         ->assertOk()
         ->html();
 
