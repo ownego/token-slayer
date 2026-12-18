@@ -9,6 +9,10 @@ use Livewire\Livewire;
 
 uses(RefreshDatabase::class);
 
+beforeEach(function () {
+    $this->actingAs(User::factory()->admin()->create());
+});
+
 it('re-probes the fleet when the refresh action is called', function (): void {
     fakeAnthropic();
     $admin = User::factory()->admin()->create();

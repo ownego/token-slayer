@@ -81,7 +81,7 @@ it('reports an early size abort as too large, not unreachable', function () {
         throw new RequestException(
             'aborted',
             new GuzzleHttp\Psr7\Request('GET', config('token_slayer.model_prices.feed_url')),
-            null,
+            0,
             new ModelPriceFeedException(ModelPriceFeedException::TOO_LARGE),
         );
     }]);

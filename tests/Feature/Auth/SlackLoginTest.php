@@ -277,3 +277,22 @@ test('a new Slack account whose email belongs to a removed user is refused', fun
     expect(User::withTrashed()->count())->toBe(1);
     $this->assertGuest();
 });
+
+test('the remember cookie signs a Slack user back in after the session is gone', function () {
+    Http::fake(['slack.com/api/users.info*' => Http::response(usersInfoResponse(['display_name' => 'alice']))]);
+    bindSlackProvider(fakeSlackUser());
+
+    $recallerName = auth()->guard('web')->getRecallerName();
+    $rememberCookie = $this->get('/auth/slack/callback')->getCookie($recallerName);
+    $user = User::sole();
+    expect($user->password)->toBeNull();
+
+    session()->flush();
+    auth()->forgetGuards();
+    $this->assertGuest();
+    auth()->forgetGuards();
+
+    $this->withCookie($recallerName, $rememberCookie->getValue())->get('/history')->assertOk();
+
+    $this->assertAuthenticatedAs($user);
+});
