@@ -3,7 +3,7 @@ import org.jetbrains.intellij.platform.gradle.TestFrameworkType
 plugins {
     id("java")
     id("org.jetbrains.kotlin.jvm") version "1.9.24"
-    id("org.jetbrains.intellij.platform") version "2.1.0"
+    id("org.jetbrains.intellij.platform") version "2.20.1"
 }
 
 group = "app.tokenslayer"
@@ -20,7 +20,7 @@ dependencies {
         instrumentationTools()
         testFramework(TestFrameworkType.Platform)
     }
-    implementation("com.google.code.gson:gson:2.11.0")
+    implementation("com.google.code.gson:gson:2.15.0")
     testImplementation("org.junit.jupiter:junit-jupiter:5.10.2")
     testImplementation(kotlin("test"))
     testRuntimeOnly("junit:junit:4.13.2")
