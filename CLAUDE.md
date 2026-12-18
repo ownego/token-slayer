@@ -79,6 +79,8 @@ Convention docs also live scattered next to the code they describe — these do 
 | New config value | Key in `config/token_slayer.php` / `game.php` / `github.php` with a cast; read via `config()`; document in `.env.example` if env-driven |
 | New admin page/widget | `app/Filament/{Pages,Widgets,Resources}`; data from a `Services/Analytics/*Query` class; policy in `app/Policies/` |
 | New cache | Key in `App\Support\CacheKeys`; TTL + invalidation trigger documented at the `Cache::` call |
+| Dependabot PR (weekly, `.github/dependabot.yml`) | No CI runs on it: check the branch out, run the PHP and JS suites and `npm run build` before merging. If Filament moved, run `php artisan filament:upgrade` and commit the changed `public/{css,js,fonts}/filament` files |
+| "Dependencies with security advisories" issue | Opened, updated and closed daily by `.github/workflows/dependency-audit.yml`: update the listed lock file, do not close the issue by hand |
 
 ## Workflow
 
