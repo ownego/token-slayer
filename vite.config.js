@@ -12,9 +12,11 @@ export default defineConfig({
             fonts: [
                 bunny('Instrument Sans', {
                     weights: [400, 500, 600],
+                    subsets: ['latin', 'latin-ext'],
                 }),
                 bunny('Press Start 2P', {
                     weights: [400],
+                    subsets: ['latin', 'latin-ext', 'cyrillic', 'cyrillic-ext', 'greek'],
                 }),
             ],
         }),
