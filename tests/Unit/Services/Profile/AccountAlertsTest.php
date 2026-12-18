@@ -36,7 +36,7 @@ test('flags a warning when the 7-day projection would exceed 100% before it rese
     $rows = [[
         'account_id' => 2, 'email' => 'team-b@example.com', 'provider' => 'anthropic',
         'util_5h' => 20, 'util_7d' => 60, 'reset_5h_at' => null,
-        'reset_7d_at' => Carbon::parse('2026-09-29 09:00:00'),
+        'reset_7d_at' => Carbon::now()->addDays(3),
         'projected_5h' => null, 'projected_7d' => 112,
         'codex_windows' => [],
     ]];

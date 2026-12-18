@@ -30,12 +30,16 @@ test('the configured ceiling is the size the build was measured to survive', fun
 
 test('a sheet at the ceiling builds well inside PHP\'s default 256M memory limit', function () {
     $bytes = noisySheet(2048);
+    gc_collect_cycles();
+    gc_mem_caches();
+    $memoryBefore = memory_get_usage(true);
     memory_reset_peak_usage();
 
     app(CustomCharacterBuilder::class)->execute($bytes);
 
-    // measured: about 115 MB for the build itself; the old 4000 px ceiling peaked near 230 MB and could die
-    expect(memory_get_peak_usage(true) / 1048576)->toBeLessThan(200);
+    // Only the build's own growth counts: memory earlier tests left behind is not the build's.
+    $buildMegabytes = (memory_get_peak_usage(true) - $memoryBefore) / 1048576;
+    expect($buildMegabytes)->toBeLessThan(140);
 });
 
 test('a sheet over the ceiling is refused up front, before a pixel is decoded', function () {
