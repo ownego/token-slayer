@@ -17,9 +17,6 @@ import { pathToFileURL } from 'node:url';
 /** Severities from the least to the most serious. */
 const SEVERITIES = ['unknown', 'info', 'low', 'moderate', 'medium', 'high', 'critical'];
 
-/** Advisory links shown per package; GitHub refuses an issue body over 65,536 characters. */
-const MAX_LINKS = 5;
-
 /** Header of the table under each lock file. */
 const TABLE_HEAD = ['| Package | Severity | Advisories |', '|---|---|---|'];
 
@@ -89,7 +86,8 @@ export function npmFindings(report) {
  * Reads the table rows of an earlier report back, per lock file.
  *
  * @param {string} body Markdown written by renderReport.
- * @return {Map<string, Array<{name: string, severity: string, row: string}>>}
+ * @return {Map<string, Array<{name: string, severity: string, links: string[], row: string}>>}
+ *   `links` holds them as rendered by renderLink.
  */
 function parseReport(body) {
   const sections = new Map();
@@ -97,17 +95,27 @@ function parseReport(body) {
 
   for (const line of body.split(/\r?\n/)) {
     const heading = line.match(/^## (.+)$/);
-    const cells = line.match(/^\| `([^`]+)` \| (\w+) \|/);
+    const cells = line.match(/^\| `([^`]+)` \| (\w+) \| (.*) \|$/);
 
     if (heading) {
       rows = [];
       sections.set(heading[1], rows);
     } else if (cells) {
-      rows.push({ name: cells[1], severity: cells[2], row: line });
+      rows.push({ name: cells[1], severity: cells[2], links: cells[3].split(', '), row: line });
     }
   }
 
   return sections;
+}
+
+/**
+ * Renders one advisory link; an advisory without a link is shown by its id.
+ *
+ * @param {string} link Advisory URL or id.
+ * @return {string}
+ */
+function renderLink(link) {
+  return link.startsWith('http') ? `[${link.split('/').filter(Boolean).pop()}](${link})` : link;
 }
 
 /**
@@ -117,12 +125,7 @@ function parseReport(body) {
  * @return {string}
  */
 function renderRow({ name, severity, links }) {
-  const shown = links.slice(0, MAX_LINKS).map((link) => (
-    link.startsWith('http') ? `[${link.split('/').filter(Boolean).pop()}](${link})` : link
-  ));
-  const hidden = links.length - shown.length;
-
-  return `| \`${name}\` | ${severity} | ${shown.join(', ')}${hidden > 0 ? `, +${hidden} more` : ''} |`;
+  return `| \`${name}\` | ${severity} | ${links.map(renderLink).join(', ')} |`;
 }
 
 /**
@@ -155,7 +158,8 @@ export function renderReport(sources, previous = '') {
 }
 
 /**
- * Keeps the findings the current issue does not list yet, or lists as less severe.
+ * Keeps the packages with something the current issue does not say yet: a package, an advisory or
+ * a higher severity.
  *
  * @param {Array<{label: string, findings: ?Array<{name: string, severity: string, links: string[]}>}>} sources
  *   Findings per lock file; null when it could not be checked.
@@ -168,10 +172,12 @@ export function newFindings(sources, previous) {
   return sources
     .map(({ label, findings }) => ({
       label,
-      findings: (findings ?? []).filter(({ name, severity }) => {
+      findings: (findings ?? []).filter(({ name, severity, links }) => {
         const listed = known.get(label)?.find((row) => row.name === name);
 
-        return !listed || SEVERITIES.indexOf(severity) > SEVERITIES.indexOf(listed.severity);
+        return !listed
+          || SEVERITIES.indexOf(severity) > SEVERITIES.indexOf(listed.severity)
+          || links.some((link) => !listed.links.includes(renderLink(link)));
       }),
     }))
     .filter(({ findings }) => findings.length > 0);

@@ -171,13 +171,12 @@ describe('renderReport', () => {
     expect(body).toContain('| [AWS-1](https://example.com/AWS-1/), PKSA-9 |');
   });
 
-  test('shortens a long advisory list so the issue stays under the GitHub size limit', () => {
-    const links = Array.from({ length: 8 }, (_, i) => `https://example.com/A-${i}`);
+  // newFindings compares these links, so a shortened list would hide a new advisory.
+  test('lists every advisory of a package', () => {
+    const links = Array.from({ length: 40 }, (_, i) => `https://example.com/A-${i}`);
     const body = renderReport([{ label: 'composer.lock', findings: [finding({ links })] }]);
 
-    expect(body).toContain('A-4');
-    expect(body).not.toContain('A-5');
-    expect(body).toContain('+3 more');
+    expect(body.match(/\]\(/g)).toHaveLength(40);
   });
 
   test('keeps the last known rows of a lock file that could not be checked', () => {
@@ -216,6 +215,19 @@ describe('newFindings', () => {
 
   test('returns a listed package that got more severe', () => {
     expect(newFindings([{ label: 'composer.lock', findings: [finding({ severity: 'critical' })] }], previous)).toHaveLength(1);
+  });
+
+  test('returns a listed package that got another advisory of the same severity', () => {
+    const links = ['https://example.com/A-1', 'https://example.com/A-2'];
+
+    expect(newFindings([{ label: 'composer.lock', findings: [finding({ severity: 'moderate', links })] }], previous)).toHaveLength(1);
+  });
+
+  test('returns nothing when a listed package lost an advisory', () => {
+    const links = ['https://example.com/A-1', 'PKSA-2'];
+    const longer = renderReport([{ label: 'composer.lock', findings: [finding({ links })] }]);
+
+    expect(newFindings([{ label: 'composer.lock', findings: [finding({ links: ['PKSA-2'] })] }], longer)).toEqual([]);
   });
 
   test('returns a package known only from another lock file', () => {
@@ -274,6 +286,16 @@ describe('command line', () => {
     expect(read('report.md')).toContain('Not checked in the last run.');
     expect(read('new.md')).toContain('a/b');
     expect(read('new.md')).not.toContain('package-lock.json');
+  });
+
+  test('writes nothing new when the current issue already says it all', () => {
+    const source = `composer:composer.lock=${write('c.json', affected)}`;
+    run(source);
+    const previous = write('issue.md', read('report.md'));
+    spawnSync('node', [script, dir, previous, source]);
+
+    expect(read('report.md')).toContain('a/b');
+    expect(read('new.md')).toBe('');
   });
 
   test('leaves no report behind when it is called without sources', () => {

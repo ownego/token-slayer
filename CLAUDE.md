@@ -80,7 +80,7 @@ Convention docs also live scattered next to the code they describe — these do 
 | New admin page/widget | `app/Filament/{Pages,Widgets,Resources}`; data from a `Services/Analytics/*Query` class; policy in `app/Policies/` |
 | New cache | Key in `App\Support\CacheKeys`; TTL + invalidation trigger documented at the `Cache::` call |
 | Dependabot PR (weekly, `.github/dependabot.yml`) | No CI runs on it. For a composer PR, first check that the `composer.lock` diff has no version released in the last 7 days: the waiting period skips packages pulled in by another update. Then check the branch out and run the PHP and JS suites and `npm run build` before merging. If Filament or Livewire moved, run `spin exec php php artisan filament:upgrade`, commit the changed `public/{css,js,fonts}/filament` files, and change `release_token` in `config/livewire.php` so open tabs ask for a refresh. The `serversideup/php` image is not covered: bump it in the `Dockerfile` by hand |
-| "Dependencies with security advisories" issue | Opened, updated and closed daily by `.github/workflows/dependency-audit.yml`, with a comment when a package is new or got more severe: update the listed lock file, do not close or rename the issue by hand |
+| "Dependencies with security advisories" issue | Opened, updated and closed daily by `.github/workflows/dependency-audit.yml`, with a comment when a package or an advisory is new or a package got more severe: update the listed lock file, do not close or rename the issue by hand |
 
 ## Workflow
 
