@@ -69,6 +69,18 @@ class User extends Authenticatable implements FilamentUser
         ];
     }
 
+    /**
+     * An empty string for a Slack user, who has no password: the session guard
+     * refuses the remember cookie of a user whose password is null, and it
+     * signs that cookie with an empty string when there is none.
+     *
+     * @return string
+     */
+    public function getAuthPassword(): string
+    {
+        return parent::getAuthPassword() ?? '';
+    }
+
     public function displayHandle(): string
     {
         return $this->slack_handle ?: ($this->display_name ?: ($this->name ?: ('#'.$this->id)));
