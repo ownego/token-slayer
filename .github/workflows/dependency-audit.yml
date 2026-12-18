@@ -1,0 +1,58 @@
+# Keeps one issue open while a lock file pins a package with a published security advisory.
+name: dependency-audit
+
+on:
+  schedule:
+    - cron: '17 1 * * *' # 08:17 in Vietnam
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: dependency-audit
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+
+      # The audit commands exit non-zero on a finding and on a network error alike, so their exit
+      # code is ignored here and the report script fails when the output is not an audit report.
+      - name: Audit the lock files
+        run: |
+          composer audit --locked --no-interaction --format=json > "$RUNNER_TEMP/composer.json" || true
+          npm audit --package-lock-only --json > "$RUNNER_TEMP/npm.json" || true
+          npm audit --package-lock-only --json --prefix extensions/vscode > "$RUNNER_TEMP/vscode.json" || true
+          node scripts/dependency-audit.js \
+            "composer:composer.lock=$RUNNER_TEMP/composer.json" \
+            "npm:package-lock.json=$RUNNER_TEMP/npm.json" \
+            "npm:extensions/vscode/package-lock.json=$RUNNER_TEMP/vscode.json" \
+            > "$RUNNER_TEMP/report.md"
+          cat "$RUNNER_TEMP/report.md" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Open, update or close the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TITLE: Dependencies with security advisories
+        run: |
+          # Only an issue this workflow opened counts: anyone can open one with the same title here.
+          issue=$(gh api "repos/$GH_REPO/issues?state=open&creator=github-actions%5Bbot%5D&per_page=100" \
+            --jq 'map(select(.title == env.TITLE and .pull_request == null))[0].number // empty')
+
+          if [ -s "$RUNNER_TEMP/report.md" ]; then
+            if [ -n "$issue" ]; then
+              gh issue edit "$issue" --body-file "$RUNNER_TEMP/report.md"
+            else
+              gh issue create --title "$TITLE" --body-file "$RUNNER_TEMP/report.md"
+            fi
+          elif [ -n "$issue" ]; then
+            gh issue close "$issue" --comment "No lock file pins an affected package any more."
+          fi
