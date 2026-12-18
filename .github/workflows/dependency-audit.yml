@@ -17,42 +17,57 @@ jobs:
   audit:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    env:
+      TITLE: Dependencies with security advisories
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.repository.default_branch }}
           persist-credentials: false
 
+      # Only an issue this workflow opened counts: anyone can open one with the same title here.
+      - name: Find the open issue
+        id: issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh api "repos/$GH_REPO/issues?state=open&creator=github-actions%5Bbot%5D&per_page=100" \
+            --jq 'map(select(.title == env.TITLE and .pull_request == null))[0] // {}' > "$RUNNER_TEMP/issue.json"
+          jq -r '.body // ""' "$RUNNER_TEMP/issue.json" > "$RUNNER_TEMP/previous.md"
+          echo "number=$(jq -r '.number // ""' "$RUNNER_TEMP/issue.json")" >> "$GITHUB_OUTPUT"
+
       # The audit commands exit non-zero on a finding and on a network error alike, so their exit
-      # code is ignored here and the report script fails when the output is not an audit report.
+      # code is ignored here. The script fails this step when a lock file could not be checked,
+      # after writing what the other ones gave.
       - name: Audit the lock files
         run: |
           composer audit --locked --no-interaction --format=json > "$RUNNER_TEMP/composer.json" || true
           npm audit --package-lock-only --json > "$RUNNER_TEMP/npm.json" || true
           npm audit --package-lock-only --json --prefix extensions/vscode > "$RUNNER_TEMP/vscode.json" || true
-          node scripts/dependency-audit.js \
+          node scripts/dependency-audit.js "$RUNNER_TEMP" "$RUNNER_TEMP/previous.md" \
             "composer:composer.lock=$RUNNER_TEMP/composer.json" \
             "npm:package-lock.json=$RUNNER_TEMP/npm.json" \
-            "npm:extensions/vscode/package-lock.json=$RUNNER_TEMP/vscode.json" \
-            > "$RUNNER_TEMP/report.md"
-          cat "$RUNNER_TEMP/report.md" >> "$GITHUB_STEP_SUMMARY"
+            "npm:extensions/vscode/package-lock.json=$RUNNER_TEMP/vscode.json"
 
       - name: Open, update or close the issue
+        if: ${{ !cancelled() && steps.issue.outcome == 'success' }}
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          TITLE: Dependencies with security advisories
+          ISSUE: ${{ steps.issue.outputs.number }}
         run: |
-          # Only an issue this workflow opened counts: anyone can open one with the same title here.
-          issue=$(gh api "repos/$GH_REPO/issues?state=open&creator=github-actions%5Bbot%5D&per_page=100" \
-            --jq 'map(select(.title == env.TITLE and .pull_request == null))[0].number // empty')
+          # Fails when the script broke before writing a report, which must not read as "clean".
+          cat "$RUNNER_TEMP/report.md" >> "$GITHUB_STEP_SUMMARY"
 
-          if [ -s "$RUNNER_TEMP/report.md" ]; then
-            if [ -n "$issue" ]; then
-              gh issue edit "$issue" --body-file "$RUNNER_TEMP/report.md"
-            else
-              gh issue create --title "$TITLE" --body-file "$RUNNER_TEMP/report.md"
+          if [ -n "$ISSUE" ] && [ ! -s "$RUNNER_TEMP/report.md" ]; then
+            gh issue close "$ISSUE" --comment "No lock file pins an affected package any more."
+          elif [ -n "$ISSUE" ]; then
+            # The comment goes first: if it fails, the next run still sees these packages as new.
+            if [ -s "$RUNNER_TEMP/new.md" ]; then
+              gh issue comment "$ISSUE" --body-file "$RUNNER_TEMP/new.md"
             fi
-          elif [ -n "$issue" ]; then
-            gh issue close "$issue" --comment "No lock file pins an affected package any more."
+            gh issue edit "$ISSUE" --body-file "$RUNNER_TEMP/report.md"
+          elif [ -s "$RUNNER_TEMP/new.md" ]; then
+            gh issue create --title "$TITLE" --body-file "$RUNNER_TEMP/report.md" --assignee tung2212002
           fi
