@@ -975,6 +975,161 @@ test('both installers dedupe a single API message split across multiple content-
     'ps1' => ['/install.ps1'],
 ]);
 
+test('the Claude extractor reports every message past the cursor, once per id', function (string $url, array $rows, array $expected) {
+    // String assertions cannot tell what the extractor keeps, so this runs the
+    // rendered jq program over a transcript.
+    $script = $this->get($url)->assertOk()->getContent();
+
+    expect(preg_match_all("/\"\\\$JQ\" -cRs --arg since \"[^\"]*\" '\n(.*?)\n *' 2>\/dev\/null/s", $script, $programs))->toBe(1);
+
+    $path = tempnam(sys_get_temp_dir(), 'transcript-');
+    // A string row is a line still being written: no newline after it.
+    file_put_contents($path, implode('', array_map(fn ($row) => is_string($row) ? $row : json_encode($row)."\n", $rows)));
+    $out = shell_exec('jq -cRs --arg since 2026-01-01T00:00:00Z '.escapeshellarg($programs[1][0]).' '.escapeshellarg($path));
+    @unlink($path);
+
+    $result = json_decode((string) $out, true);
+
+    expect(collect($result['messages'])->pluck('out', 'id')->all())->toBe($expected['messages'])
+        ->and($result['consumed'])->toBe($expected['consumed']);
+})->with([
+    'sh' => ['/install'],
+    'ps1' => ['/install.ps1'],
+])->with(function () {
+    $reply = fn (string $id, int $out, array $extra = []) => ['type' => 'assistant', 'timestamp' => '2026-06-01T10:00:00.000Z', 'message' => [
+        'id' => $id, 'model' => 'claude-sonnet-5-5', 'usage' => ['output_tokens' => $out, 'input_tokens' => 3, 'cache_creation_input_tokens' => 0, 'cache_read_input_tokens' => 100],
+        ...$extra,
+    ]];
+    $injected = fn (string $flag) => ['type' => 'user', $flag => true, 'message' => ['content' => [['type' => 'text', 'text' => 'injected']]]];
+    $prompt = ['type' => 'user', 'message' => ['content' => 'review this branch']];
+
+    $complete = fn (array $r) => array_sum(array_map(fn ($row) => strlen(json_encode($row)) + 1, $r));
+
+    $mixed = [$prompt, $reply('m1', 1000), $injected('isMeta'), $reply('m2', 50), $injected('isCompactSummary'), $reply('m3', 7)];
+    $split = [$reply('m1', 10), $reply('m1', 1000), $reply('m1', 1000)];
+    $other = [$reply('m1', 5, ['model' => '<synthetic>']), ['type' => 'assistant', 'timestamp' => '2026-06-01T10:00:00.000Z', 'message' => ['usage' => ['output_tokens' => 9]]], $reply('m2', 4)];
+    $old = [$reply('old', 900), $reply('m2', 4)];
+    $old[0]['timestamp'] = '2025-01-01T00:00:00.000Z';
+
+    return [
+        'every message past injected rows' => [$mixed, ['messages' => ['m1' => 1000, 'm2' => 50, 'm3' => 7], 'consumed' => $complete($mixed)]],
+        'rows of one message keep the largest count' => [$split, ['messages' => ['m1' => 1000], 'consumed' => $complete($split)]],
+        'synthetic and id-less rows are skipped' => [$other, ['messages' => ['m2' => 4], 'consumed' => $complete($other)]],
+        'rows older than the first run are skipped' => [$old, ['messages' => ['m2' => 4], 'consumed' => $complete($old)]],
+        'a partial last line is not consumed' => [
+            [$reply('m1', 20), '{"type":"assistant","message":{"id":"m2"'],
+            ['messages' => ['m1' => 20], 'consumed' => $complete([$reply('m1', 20)])],
+        ],
+    ];
+})->skip(fn () => shell_exec('command -v jq') === null, 'jq is not installed');
+
+test('the rendered Claude hook posts every message, keeps its cursor on a failed post and steps over a huge line', function () {
+    $script = $this->get('/install')->assertOk()->getContent();
+    expect(preg_match("/<<'HOOK_SH'\n(.*?)\nHOOK_SH\n/s", $script, $hook))->toBe(1);
+    expect(preg_match('/NS_DIR="\$HOME\/\.config\/([^"]+)"/', $hook[1], $ns))->toBe(1);
+
+    $home = sys_get_temp_dir().'/hook-e2e-'.bin2hex(random_bytes(4));
+    $config = $home.'/.config/'.$ns[1];
+    mkdir($config.'/bin', 0777, true);
+    mkdir($home.'/fakebin', 0777, true);
+    symlink(trim((string) shell_exec('command -v jq')), $config.'/bin/jq');
+    file_put_contents($config.'/token', 'tok');
+    file_put_contents($home.'/hook.sh', $hook[1]);
+
+    // A stand-in for the network client: it records the body and answers by a flag file.
+    $fake = "#!/bin/sh\ncat > \"$home/posted.json\"\n[ -f \"$home/fail\" ] && exit 22\n"
+        ."while [ \$# -gt 0 ]; do [ \"\$1\" = \"-o\" ] && echo '{}' > \"\$2\"; shift; done\nexit 0\n";
+    file_put_contents($home.'/fakebin/curl', $fake);
+    chmod($home.'/fakebin/curl', 0755);
+
+    $transcript = $home.'/t.jsonl';
+    $row = fn (string $id) => json_encode(['type' => 'assistant', 'timestamp' => '2999-01-01T00:00:00.000Z', 'message' => ['id' => $id, 'model' => 'claude-sonnet-5-5', 'usage' => ['output_tokens' => 5, 'input_tokens' => 1, 'cache_creation_input_tokens' => 0, 'cache_read_input_tokens' => 2]]])."\n";
+    $dropCursors = function () use ($config): void {
+        foreach (glob($config.'/cursors/*') ?: [] as $cursor) {
+            unlink($cursor);
+        }
+    };
+    $run = function () use ($home, $transcript, $config): array {
+        @unlink($home.'/posted.json');
+        $input = escapeshellarg(json_encode(['hook_event_name' => 'Stop', 'session_id' => 's', 'transcript_path' => $transcript]));
+        shell_exec("printf '%s' $input | HOME=$home PATH=$home/fakebin:\$PATH bash $home/hook.sh");
+
+        for ($i = 0; $i < 50 && ! is_file($home.'/posted.json'); $i++) {
+            usleep(100_000);
+        }
+
+        usleep(400_000);
+        $cursors = glob($config.'/cursors/*') ?: [];
+        $posted = json_decode((string) @file_get_contents($home.'/posted.json'), true);
+
+        return [
+            'ids' => array_column($posted['messages'] ?? [], 'id'),
+            'cursor' => $cursors === [] ? null : (int) file_get_contents($cursors[0]),
+        ];
+    };
+
+    file_put_contents($transcript, $row('m1').$row('m2'));
+    $first = $run();
+    expect($first['ids'])->toBe(['m1', 'm2'])->and($first['cursor'])->toBe(strlen($row('m1').$row('m2')));
+
+    touch($home.'/fail');
+    file_put_contents($transcript, $row('m3'), FILE_APPEND);
+    $failed = $run();
+    expect($failed['ids'])->toBe(['m3'])->and($failed['cursor'])->toBe($first['cursor']);
+
+    unlink($home.'/fail');
+    expect($run()['ids'])->toBe(['m3']);
+
+    $many = '';
+    for ($i = 0; $i < 3000; $i++) {
+        $many .= $row("many$i");
+    }
+    file_put_contents($transcript, $many);
+    $dropCursors();
+    expect($run()['ids'])->toHaveCount(3000);
+
+    file_put_contents($transcript, $row('b1'));
+    $dropCursors();
+    $run();
+    file_put_contents($transcript, str_repeat('x', 5_000_000)."\n".$row('b2'), FILE_APPEND);
+    $seen = [];
+
+    for ($i = 0; $i < 4; $i++) {
+        $seen = [...$seen, ...$run()['ids']];
+    }
+
+    expect($seen)->toBe(['b2']);
+
+    $big = '';
+    for ($i = 0; $i < 1700; $i++) {
+        $big .= str_replace('"type":"assistant"', '"type":"assistant","pad":"'.str_repeat('p', 2000).'"', $row("s$i"));
+    }
+    file_put_contents($transcript, $big);
+    $dropCursors();
+    $subagent = json_encode(['hook_event_name' => 'SubagentStop', 'session_id' => 's', 'agent_id' => 'a', 'agent_transcript_path' => $transcript]);
+    @unlink($home.'/posted.json');
+    shell_exec('printf %s '.escapeshellarg($subagent)." | HOME=$home PATH=$home/fakebin:\$PATH bash $home/hook.sh");
+    for ($i = 0; $i < 50 && ! is_file($home.'/posted.json'); $i++) {
+        usleep(100_000);
+    }
+    expect(json_decode((string) file_get_contents($home.'/posted.json'), true)['messages'])->toHaveCount(1700);
+
+    shell_exec('rm -rf '.escapeshellarg($home));
+})->skip(fn () => shell_exec('command -v jq') === null || shell_exec('command -v bash') === null, 'jq or bash is not installed');
+
+test('the Claude hook moves its cursor only after a successful post, and Codex keeps the old walk', function (string $url) {
+    $script = $this->get($url)->assertOk()->getContent();
+
+    expect($script)->toContain('advance_cursor')
+        ->and($script)->toContain('{ [ -z "${CUR_NEXT:-}" ] || advance_cursor; }')
+        ->and($script)->toContain('if [ -z "${PROVIDER:-}" ]; then')
+        ->and($script)->toContain('last_token_usage.output_tokens')
+        ->and($script)->toContain('-mtime +30 -delete');
+})->with([
+    'sh' => ['/install'],
+    'ps1' => ['/install.ps1'],
+]);
+
 test('both installers dispatch a Codex-shaped walk for codex', function (string $url) {
     $script = $this->get($url)->assertOk()->getContent();
 
@@ -1032,7 +1187,7 @@ test('the payload filter is unconditional, not opt-in', function (string $url) {
     'ps1' => ['/install.ps1'],
 ]);
 
-test('both installers whitelist exactly the fifteen allowed fields', function (string $url) {
+test('both installers whitelist exactly the seventeen allowed fields', function (string $url) {
     $script = $this->get($url)->assertOk()->getContent();
 
     // Assert against the whitelist BLOCK, not the whole script: several of
@@ -1049,7 +1204,7 @@ test('both installers whitelist exactly the fifteen allowed fields', function (s
         'custom_activity', 'client_version', 'account_email', 'account_uuid',
         'account_source', 'account_org_id',
         'input_tokens', 'cache_creation_input_tokens', 'cache_read_input_tokens',
-        'agent_id',
+        'agent_id', 'hook_version', 'messages',
     ] as $field) {
         expect($block)->toContain($field);
     }

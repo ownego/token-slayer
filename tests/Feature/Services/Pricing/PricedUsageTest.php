@@ -57,3 +57,12 @@ it('normalises a dated model id to its undated candidate', function (string $id,
     'dated' => ['claude-haiku-4-5-20251001', ['claude-haiku-4-5-20251001', 'claude-haiku-4-5']],
     'undated' => ['gpt-6-sol', ['gpt-6-sol']],
 ]);
+
+it('accepts an increase with no input as full data when it has a model', function (?string $model, bool $expected) {
+    $usage = new PricedUsage('claude-code', $model, 10, 0, 0, 0, false, true);
+
+    expect($usage->hasFullData())->toBe($expected);
+})->with([
+    'model set' => ['claude-sonnet-5-5', true],
+    'no model' => [null, false],
+]);

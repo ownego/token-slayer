@@ -525,6 +525,130 @@ if [ -x "$JQ" ]; then
     # and reading a genuinely later turn would require a full
     # prompt-to-response round trip inside this same short window, which
     # does not happen in practice.
+    if [ -z "${PROVIDER:-}" ]; then
+      # Claude reports the message ids found past a cursor the server has
+      # confirmed, never a walk of the last turn: skill loads, compaction and
+      # peer notifications inject rows that no turn boundary survives. The
+      # server keeps the highest counts it has seen per message id and counts
+      # only the increase, so sending a message again is harmless.
+      #
+      # The cursor is a byte offset per transcript. Only complete lines count
+      # (the last piece after the final newline may still be flushing), at most
+      # about 2 MB is read per event, and the cursor moves only after a 2xx.
+      # A transcript shorter than its cursor starts over; one with no cursor
+      # starts at its last 2 MB; a line longer than the window is stepped over.
+      # Rows older than ledger-since (the first run, never more than 29 days
+      # back) are skipped, so a client that upgrades does not replay history.
+      LEDGER_DIR="$HOME/.config/__TS_NAMESPACE__"
+      CUR_KEY=$(printf '%s' "$TRANSCRIPT" | { if command -v sha256sum >/dev/null 2>&1; then sha256sum; else shasum -a 256; fi; } | cut -d' ' -f1)
+      CUR_FILE="$LEDGER_DIR/cursors/$CUR_KEY"
+      CUR_WINDOW=2097152
+      CUR_OFFSET=$(cat "$CUR_FILE" 2>/dev/null)
+      case "$CUR_OFFSET" in ''|*[!0-9]*) CUR_OFFSET=0 ;; esac
+      CUR_SIZE=$(wc -c < "$TRANSCRIPT" 2>/dev/null | tr -d ' ')
+      CUR_SIZE=${CUR_SIZE:-0}
+      if [ "$CUR_SIZE" -lt "$CUR_OFFSET" ]; then CUR_OFFSET=0; fi
+      CUR_EVENT=$(printf '%s' "$BODY" | "$JQ" -r '.hook_event_name // ""' 2>/dev/null)
+      # A subagent's transcript is reported once, by one SubagentStop, so it is
+      # read from its start; any other transcript with no cursor starts at its tail.
+      if [ ! -r "$CUR_FILE" ] && [ "$CUR_SIZE" -gt "$CUR_WINDOW" ] && [ "$CUR_EVENT" != "SubagentStop" ]; then
+        CUR_OFFSET=$((CUR_SIZE - CUR_WINDOW))
+      fi
+      LEDGER_NOW=$(date -u +%Y-%m-%dT%H:%M:%S.000Z)
+      LEDGER_SINCE=$(cat "$LEDGER_DIR/ledger-since" 2>/dev/null)
+      case "$LEDGER_SINCE" in
+        2[0-9][0-9][0-9]-*) ;;
+        *) LEDGER_SINCE="" ;;
+      esac
+      if [ -z "$LEDGER_SINCE" ] || [ "$LEDGER_SINCE" \> "$LEDGER_NOW" ]; then
+        LEDGER_SINCE="$LEDGER_NOW"
+        mkdir -p "$LEDGER_DIR" && printf '%s' "$LEDGER_SINCE" > "$LEDGER_DIR/ledger-since"
+      fi
+      LEDGER_FLOOR=$(date -u -d '29 days ago' +%Y-%m-%dT%H:%M:%S.000Z 2>/dev/null || date -u -v-29d +%Y-%m-%dT%H:%M:%S.000Z 2>/dev/null)
+      if [ -n "$LEDGER_FLOOR" ] && [ "$LEDGER_FLOOR" \> "$LEDGER_SINCE" ]; then LEDGER_SINCE="$LEDGER_FLOOR"; fi
+
+      extract_messages() {
+        tail -c +$((CUR_OFFSET + 1)) "$TRANSCRIPT" 2>/dev/null | head -c "$CUR_WINDOW" | "$JQ" -cRs --arg since "${LEDGER_SINCE:-}" '
+          def n(f): (f // 0) | if type == "number" then . else 0 end;
+          (split("\n")) as $parts
+          | ($parts[:-1]) as $lines
+          | {
+              consumed: ($lines | map(utf8bytelength + 1) | add // 0),
+              messages: (
+                [ $lines[]
+                  | (try fromjson catch null)
+                  | select(type == "object" and .type == "assistant"
+                           and ((.message.id? // null) | type) == "string"
+                           and ((.message.usage? // null) | type) == "object"
+                           and ((.message.model? // "") != "<synthetic>")
+                           and ((.timestamp // "") >= $since)) ]
+                | group_by(.message.id)
+                | map({
+                    id: .[0].message.id,
+                    model: (map(.message.model // null) | map(select(. != null)) | last),
+                    out: (map(n(.message.usage.output_tokens)) | max),
+                    in: (map(n(.message.usage.input_tokens)) | max),
+                    cc: (map(n(.message.usage.cache_creation_input_tokens)) | max),
+                    cr: (map(n(.message.usage.cache_read_input_tokens)) | max)
+                  })
+              )
+            }
+' 2>/dev/null
+      }
+
+      advance_cursor() {
+        mkdir -p "$LEDGER_DIR/cursors" \
+          && printf '%s' "$CUR_NEXT" > "$CUR_FILE.$$.tmp" \
+          && mv -f "$CUR_FILE.$$.tmp" "$CUR_FILE"
+      }
+
+      # Claude Code fires Stop before the last message is guaranteed flushed.
+      # An empty read that consumed nothing is retried for about 1.5s; a later
+      # read can only see more, never less, and the server counts the increase.
+      MSG_JSON=$(extract_messages)
+      MSG_COUNT=$(printf '%s' "$MSG_JSON" | "$JQ" -r '.messages | length' 2>/dev/null)
+      MSG_CONSUMED=$(printf '%s' "$MSG_JSON" | "$JQ" -r '.consumed // 0' 2>/dev/null)
+      ATTEMPT=0
+      while [ "${MSG_COUNT:-0}" = "0" ] && [ "${MSG_CONSUMED:-0}" = "0" ] \
+            && [ $((CUR_SIZE - CUR_OFFSET)) -lt "$CUR_WINDOW" ] && [ "$ATTEMPT" -lt 5 ]; do
+        sleep 0.3
+        MSG_JSON=$(extract_messages)
+        MSG_COUNT=$(printf '%s' "$MSG_JSON" | "$JQ" -r '.messages | length' 2>/dev/null)
+        MSG_CONSUMED=$(printf '%s' "$MSG_JSON" | "$JQ" -r '.consumed // 0' 2>/dev/null)
+        ATTEMPT=$((ATTEMPT + 1))
+      done
+      # A SubagentStop never comes again for its transcript: read up to three
+      # more windows now instead of leaving the rest of it uncounted.
+      if [ "$CUR_EVENT" = "SubagentStop" ]; then
+        CUR_BASE=$CUR_OFFSET
+        PASS=0
+        while [ "${MSG_CONSUMED:-0}" -gt 0 ] && [ $((CUR_OFFSET + MSG_CONSUMED)) -lt "$CUR_SIZE" ] && [ "$PASS" -lt 3 ]; do
+          CUR_OFFSET=$((CUR_OFFSET + MSG_CONSUMED))
+          NEXT_JSON=$(extract_messages)
+          NEXT_CONSUMED=$(printf '%s' "$NEXT_JSON" | "$JQ" -r '.consumed // 0' 2>/dev/null)
+          [ "${NEXT_CONSUMED:-0}" -gt 0 ] || break
+          MSG_JSON=$(printf '%s\n%s' "$MSG_JSON" "$NEXT_JSON" | "$JQ" -cs '{consumed: (.[0].consumed + .[1].consumed), messages: (.[0].messages + .[1].messages)}' 2>/dev/null)
+          MSG_CONSUMED=$NEXT_CONSUMED
+          PASS=$((PASS + 1))
+          CUR_TOTAL=$((CUR_OFFSET - CUR_BASE + NEXT_CONSUMED))
+        done
+        CUR_OFFSET=$CUR_BASE
+        MSG_CONSUMED=${CUR_TOTAL:-$(printf '%s' "$MSG_JSON" | "$JQ" -r '.consumed // 0' 2>/dev/null)}
+      fi
+      # A whole window with no complete line is one huge row: step over it.
+      if [ "${MSG_CONSUMED:-0}" = "0" ] && [ $((CUR_SIZE - CUR_OFFSET)) -ge "$CUR_WINDOW" ]; then
+        MSG_CONSUMED="$CUR_WINDOW"
+      fi
+      # Merged over stdin: the list can be too long for an argument, and the
+      # cursor moves only when the merged body really carries the messages.
+      MERGED=$(printf '%s\n%s' "$BODY" "$MSG_JSON" | "$JQ" -cs 'if (.[1].messages | type) == "array" then .[0] + {messages: .[1].messages} else empty end' 2>/dev/null)
+      case "$MERGED" in
+        '{'*)
+          BODY="$MERGED"
+          CUR_NEXT=$((CUR_OFFSET + ${MSG_CONSUMED:-0}))
+          ;;
+      esac
+    else
     USAGE=$(extract_usage)
     TOK=$(printf '%s' "$USAGE" | "$JQ" -r '.tokens // 0' 2>/dev/null)
     if [ "${TOK:-0}" = "0" ]; then
@@ -544,6 +668,7 @@ if [ -x "$JQ" ]; then
     case "$USAGE" in
       '{'*) BODY=$(printf '%s' "$BODY" | "$JQ" -c --argjson u "$USAGE" '. + $u' 2>/dev/null || printf '%s' "$BODY") ;;
     esac
+    fi
   fi
 fi
 
@@ -825,7 +950,7 @@ if [ -x "$JQ" ]; then
     hook_event_name, session_id, tokens, models, tool_name, custom_activity,
     client_version, hook_version, account_email, account_uuid, account_source,
     account_org_id, input_tokens, cache_creation_input_tokens, cache_read_input_tokens,
-    agent_id
+    agent_id, messages
   } | with_entries(select(.value != null))' 2>/dev/null)
   case "$FILTERED" in '{'*) BODY="$FILTERED" ;; esac
 fi
@@ -848,6 +973,7 @@ fi
     --data-binary @- -o "$NS_DIR/.update-state.$$.tmp" \
   && chmod 600 "$NS_DIR/.update-state.$$.tmp" \
   && mv -f "$NS_DIR/.update-state.$$.tmp" "$NS_DIR/update-state" \
+  && { [ -z "${CUR_NEXT:-}" ] || advance_cursor; } \
   || rm -f "$NS_DIR/.update-state.$$.tmp" ) >/dev/null 2>&1 &
 
 # Bring the client up to date, but only ever from SessionStart and only when
@@ -855,6 +981,13 @@ fi
 # reading the signal above, honouring `paused`, verifying the sha256, locking --
 # lives in the CLI, in a language with real primitives for it. The hook stays a
 # thin, fast bash script that cannot block a session.
+# Cursors of transcripts Claude Code has long removed are dead weight; one that
+# is wrongly dropped only makes the next event resend messages the server has
+# already counted.
+if [ "$(printf '%s' "$BODY" | "$JQ" -r '.hook_event_name // ""' 2>/dev/null)" = "SessionStart" ]; then
+  find "$NS_DIR/cursors" -type f -mtime +30 -delete >/dev/null 2>&1
+fi
+
 if [ "$(printf '%s' "$BODY" | "$JQ" -r '.hook_event_name // ""' 2>/dev/null)" = "SessionStart" ] \
    && [ -z "${SLAYER_NO_AUTO_UPDATE:-}" ]; then
   # The Windows installer writes .cmd shims into the same directory, and this

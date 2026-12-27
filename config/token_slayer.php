@@ -15,7 +15,7 @@ return [
     |
     */
 
-    'hook_version' => (string) env('TOKEN_SLAYER_HOOK_VERSION', '7'),
+    'hook_version' => (string) env('TOKEN_SLAYER_HOOK_VERSION', '8'),
 
     /*
     |--------------------------------------------------------------------------
@@ -122,6 +122,24 @@ return [
 
     'snapshots' => [
         'retention_days' => (int) env('TOKEN_SLAYER_SNAPSHOT_RETENTION_DAYS', 30),
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | Usage ledger
+    |--------------------------------------------------------------------------
+    |
+    | The ledger (`usage_messages`) remembers the highest usage seen per API message so a
+    | message a hook sends twice is counted once. retention_days is one day longer than the
+    | 29 days of transcript a hook will send (it skips older rows), so a pruned row can no
+    | longer be sent again. A hook reads up to 8 MB of a subagent transcript per request, so
+    | max_messages is sized above that and only bounds a forged payload.
+    |
+    */
+
+    'usage_ledger' => [
+        'retention_days' => (int) env('TOKEN_SLAYER_USAGE_LEDGER_RETENTION_DAYS', 30),
+        'max_messages' => (int) env('TOKEN_SLAYER_USAGE_LEDGER_MAX_MESSAGES', 20000),
     ],
 
     /*

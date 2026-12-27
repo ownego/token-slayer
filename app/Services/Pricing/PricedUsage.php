@@ -30,6 +30,7 @@ final readonly class PricedUsage
      * @param  int  $cacheWriteTokens  tokens written to the prompt cache
      * @param  int  $cacheReadTokens  tokens served from the prompt cache
      * @param  bool  $isSubagent  whether the turn ran in a subagent (Claude Code writes those caches with a 5m TTL)
+     * @param  bool  $isIncrease  whether these counts are only what grew since an earlier report, whose input was already priced
      */
     public function __construct(
         public string $provider,
@@ -39,6 +40,7 @@ final readonly class PricedUsage
         public int $cacheWriteTokens,
         public int $cacheReadTokens,
         public bool $isSubagent,
+        public bool $isIncrease = false,
     ) {}
 
     /**
@@ -60,6 +62,7 @@ final readonly class PricedUsage
             $usage->cacheCreationInputTokens,
             $usage->cacheReadInputTokens,
             self::isSubagentSession($sessionId),
+            $usage->isIncrease,
         );
     }
 
@@ -95,14 +98,15 @@ final readonly class PricedUsage
     /**
      * Whether the hook sent everything a cost needs: a model and some input
      * or cache tokens. A real turn always reads some input, so all-zero means
-     * an old or modified hook rather than a free turn.
+     * an old or modified hook rather than a free turn. An increase over an
+     * earlier report carries no input when only its output grew.
      *
      * @return bool
      */
     public function hasFullData(): bool
     {
         return $this->model !== null
-            && ($this->inputTokens + $this->cacheWriteTokens + $this->cacheReadTokens) > 0;
+            && ($this->isIncrease || ($this->inputTokens + $this->cacheWriteTokens + $this->cacheReadTokens) > 0);
     }
 
     /**

@@ -13,6 +13,7 @@ use App\Events\HitDealt;
 use App\Http\Controllers\Controller;
 use App\Models\Boss;
 use App\Models\Event;
+use App\Models\User;
 use App\Services\AccountResolver;
 use App\Services\Accounts\AccountMembershipRecorder;
 use App\Services\Battlefield\ModelFlairResolver;
@@ -21,6 +22,7 @@ use App\Services\DamageService;
 use App\Services\Events\IncompleteUsageFlag;
 use App\Services\Events\ModelUsageParser;
 use App\Services\Events\TurnUsage;
+use App\Services\Events\UsageLedgerService;
 use App\Services\FighterChargingCache;
 use App\Services\Pricing\EventCost;
 use App\Services\Pricing\EventCostResolver;
@@ -29,6 +31,7 @@ use App\Services\Pricing\PricedUsage;
 use App\Services\SubagentCountCache;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 
 class EventController extends Controller
 {
@@ -66,9 +69,32 @@ class EventController extends Controller
         private EventCostResolver $costs,
         private MissingModelRecorder $missingModels,
         private IncompleteUsageFlag $incompleteUsage,
+        private UsageLedgerService $usageLedger,
     ) {}
 
     public function store(Request $request): JsonResponse
+    {
+        $level = DB::transactionLevel();
+
+        try {
+            return $this->ingest($request);
+        } catch (\Throwable $exception) {
+            // A ledger transaction left open by the failure must not commit a half-counted request.
+            if (DB::transactionLevel() > $level) {
+                DB::rollBack($level);
+            }
+
+            throw $exception;
+        }
+    }
+
+    /**
+     * Record one hook event: usage, presence, damage and the broadcasts that follow.
+     *
+     * @param  Request  $request  the authenticated hook request
+     * @return JsonResponse
+     */
+    private function ingest(Request $request): JsonResponse
     {
         $user = $request->user('hook');
         $payload = $request->all();
@@ -84,7 +110,15 @@ class EventController extends Controller
 
         $hookName = $payload['hook_event_name'] ?? 'unknown';
         $eventType = $this->normalizeEventType($hookName);
-        $usage = $this->resolveStopUsage($eventType, $payload);
+        // The ledger raises its high-water marks before the Event row exists, so its transaction
+        // stays open until the Event is stored: a failure in between leaves the ledger untouched
+        // and the hook's resend (it keeps its cursor on a non-2xx) still counts the usage.
+        $isLedgerOpen = $this->countsThroughLedger($eventType, $payload);
+        if ($isLedgerOpen) {
+            DB::beginTransaction();
+        }
+
+        $usage = $this->resolveStopUsage($eventType, $payload, $user, $provider);
         $tokens = $usage?->tokens ?? 0;
         $model = $usage !== null ? $this->models->primaryModel($usage->modelTokens) : null;
         $pricedUsage = $usage !== null ? PricedUsage::fromTurn($provider, $model, $usage, $payload['session_id'] ?? null) : null;
@@ -201,6 +235,10 @@ class EventController extends Controller
             // charging activity instead of clearing the bubble outright.
             $activityLabel = $this->providerActivityLabel($provider);
 
+            if ($isLedgerOpen && $tokens <= 0) {
+                DB::commit();
+            }
+
             if ($tokens > 0) {
                 $boss = $this->aliveBoss();
                 $cost = $this->resolveCost($pricedUsage);
@@ -221,6 +259,10 @@ class EventController extends Controller
                     'account_source' => $accountSource,
                     'account_org_id' => $accountOrgId,
                 ]);
+
+                if ($isLedgerOpen) {
+                    DB::commit();
+                }
 
                 if ($cost->missingModel !== null) {
                     rescue(fn () => $this->missingModels->record($cost->missingModel), report: true);
@@ -380,6 +422,18 @@ class EventController extends Controller
     }
 
     /**
+     * Whether a Stop's usage goes through the ledger, which needs a transaction around the Event.
+     *
+     * @param  string  $eventType  the normalized hook event name
+     * @param  array<string, mixed>  $payload  the raw hook payload
+     * @return bool
+     */
+    private function countsThroughLedger(string $eventType, array $payload): bool
+    {
+        return ($eventType === 'stop' || $eventType === 'subagent-stop') && array_key_exists('messages', $payload);
+    }
+
+    /**
      * Resolve a Stop or SubagentStop event's usage from its payload. The hook
      * computes both the token total and the per-model split on the machine
      * that owns the transcript (the subagent's own transcript for
@@ -388,11 +442,16 @@ class EventController extends Controller
      * and the server were the same machine, and `transcript_path` is no
      * longer sent.
      *
+     * A payload with `messages` (hook 8) is counted by the usage ledger, and
+     * its `tokens` field is ignored.
+     *
      * @param  string  $eventType  the normalized hook event name
      * @param  array<string, mixed>  $payload  the raw hook payload
+     * @param  User  $user  the user whose hook sent it
+     * @param  string  $provider  the provider the hook reports for
      * @return ?TurnUsage null for anything that is not a Stop/SubagentStop event
      */
-    private function resolveStopUsage(string $eventType, array $payload): ?TurnUsage
+    private function resolveStopUsage(string $eventType, array $payload, User $user, string $provider): ?TurnUsage
     {
         if ($eventType !== 'stop' && $eventType !== 'subagent-stop') {
             return null;
@@ -400,6 +459,10 @@ class EventController extends Controller
 
         if ($eventType === 'subagent-stop' && ! $this->reportsItsOwnSubagentTranscript($payload)) {
             return null;
+        }
+
+        if (array_key_exists('messages', $payload)) {
+            return $this->usageLedger->record($user, $provider, $payload['messages']);
         }
 
         return TurnUsage::fromPayload($payload, $this->models);
